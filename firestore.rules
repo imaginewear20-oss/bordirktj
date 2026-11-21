@@ -1,0 +1,231 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Global Safety Net — Default Deny Catch-All
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Hardened Global Helper Primitives
+    // ===============================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBranch(val) {
+      return val in ['Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang'];
+    }
+
+    function isValidActorRole(val) {
+      return val in ['Kepala Divisi', 'Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang'];
+    }
+
+    function isValidPointCount(progressMap, key) {
+      return !(key in progressMap) || (progressMap[key] is int && progressMap[key] >= 0 && progressMap[key] <= 1000000);
+    }
+
+    function isValidProgressMap(progressMap) {
+      return progressMap is map
+        && progressMap.keys().hasOnly([
+          'Dada Kiri',
+          'Dada Kanan',
+          'Lengan Kiri',
+          'Lengan Kanan',
+          'Badan Depan',
+          'Badan Belakang'
+        ])
+        && isValidPointCount(progressMap, 'Dada Kiri')
+        && isValidPointCount(progressMap, 'Dada Kanan')
+        && isValidPointCount(progressMap, 'Lengan Kiri')
+        && isValidPointCount(progressMap, 'Lengan Kanan')
+        && isValidPointCount(progressMap, 'Badan Depan')
+        && isValidPointCount(progressMap, 'Badan Belakang');
+    }
+
+    // ===============================================================
+    // Validation Blueprint: WorkOrder
+    // ===============================================================
+    function isValidWorkOrder(data) {
+      return data.keys().hasAll([
+          'noSpk',
+          'namaSpk',
+          'branch',
+          'targetQty',
+          'jenisBordir',
+          'jarakBordir',
+          'deadline',
+          'priority',
+          'dstStatus',
+          'kodeBenang',
+          'designImage',
+          'activePoints',
+          'progress',
+          'progressPercent',
+          'status',
+          'isHold',
+          'holdReason',
+          'holdReportedBy',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'noSpk',
+          'namaSpk',
+          'branch',
+          'targetQty',
+          'jenisBordir',
+          'jarakBordir',
+          'deadline',
+          'priority',
+          'dstStatus',
+          'kodeBenang',
+          'designImage',
+          'activePoints',
+          'progress',
+          'progressPercent',
+          'status',
+          'isHold',
+          'holdReason',
+          'holdReportedBy',
+          'createdBy',
+          'createdAt',
+          'updatedAt',
+          'completedAt'
+        ])
+        && data.noSpk is string && data.noSpk.size() >= 1 && data.noSpk.size() <= 50
+        && data.namaSpk is string && data.namaSpk.size() >= 1 && data.namaSpk.size() <= 120
+        && data.branch is string && data.branch.size() <= 30 && isValidBranch(data.branch)
+        && data.targetQty is int && data.targetQty >= 1 && data.targetQty <= 1000000
+        && data.jenisBordir is string && data.jenisBordir.size() >= 1 && data.jenisBordir.size() <= 80
+        && data.jarakBordir is string && data.jarakBordir.size() <= 160
+        && data.deadline is string && data.deadline.size() == 10 && data.deadline.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.priority is string && data.priority.size() <= 10 && data.priority in ['Normal', 'Urgent']
+        && data.dstStatus is string && data.dstStatus.size() <= 20 && data.dstStatus in ['Ready', 'Belum Ready']
+        && data.kodeBenang is string && data.kodeBenang.size() <= 250
+        && data.designImage is string && data.designImage.size() <= 350000
+        && data.activePoints is list
+        && data.activePoints.size() >= 1
+        && data.activePoints.size() <= 6
+        && data.activePoints[0] is string
+        && data.activePoints.hasOnly([
+          'Dada Kiri',
+          'Dada Kanan',
+          'Lengan Kiri',
+          'Lengan Kanan',
+          'Badan Depan',
+          'Badan Belakang'
+        ])
+        && isValidProgressMap(data.progress)
+        && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.status is string && data.status.size() <= 20 && data.status in ['active', 'completed']
+        && data.isHold is bool
+        && data.holdReason is string && data.holdReason.size() <= 250
+        && data.holdReportedBy is string && data.holdReportedBy.size() <= 50
+        && data.createdBy is string && data.createdBy.size() <= 50 && isValidActorRole(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp);
+    }
+
+    // ===============================================================
+    // Validation Blueprint: ActivityLog
+    // ===============================================================
+    function isValidActivityLog(data, parentSpkId) {
+      return data.keys().hasAll(['spkId', 'actorRole', 'actionType', 'message', 'createdAt'])
+        && data.keys().hasOnly(['spkId', 'actorRole', 'actionType', 'message', 'createdAt'])
+        && data.spkId is string && data.spkId == parentSpkId && data.spkId.size() <= 128
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 50 && isValidActorRole(data.actorRole)
+        && data.actionType is string && data.actionType.size() <= 20
+        && data.actionType in ['created', 'edited', 'transferred', 'progress', 'hold', 'resolved', 'completed', 'reopened']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection: /workOrders/{spkId}
+    // ===============================================================
+    match /workOrders/{spkId} {
+      // PIN-only internal workshop access (no Firebase Auth per user specification)
+      allow get: if isValidId(spkId);
+      allow list: if resource.data.branch in ['Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang'];
+
+      allow create: if isValidId(spkId)
+        && isValidWorkOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(spkId)
+        && isValidWorkOrder(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Operator progress update (auto-completes when 100%)
+          incoming().diff(existing()).affectedKeys().hasOnly(['progress', 'progressPercent', 'status', 'completedAt', 'updatedAt'])
+          ||
+          // Action 2: Operator report hold or resolve hold
+          incoming().diff(existing()).affectedKeys().hasOnly(['isHold', 'holdReason', 'holdReportedBy', 'updatedAt'])
+          ||
+          // Action 3: Kepala Divisi edit, transfer branch, or reopen SPK
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'noSpk',
+            'namaSpk',
+            'branch',
+            'targetQty',
+            'jenisBordir',
+            'jarakBordir',
+            'deadline',
+            'priority',
+            'dstStatus',
+            'kodeBenang',
+            'designImage',
+            'activePoints',
+            'progress',
+            'progressPercent',
+            'status',
+            'isHold',
+            'holdReason',
+            'holdReportedBy',
+            'completedAt',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(spkId);
+
+      // ===============================================================
+      // Subcollection: /workOrders/{spkId}/logs/{logId}
+      // ===============================================================
+      match /logs/{logId} {
+        allow get: if isValidId(spkId) && isValidId(logId);
+        allow list: if resource.data.spkId == spkId;
+
+        allow create: if isValidId(spkId)
+          && isValidId(logId)
+          && isValidActivityLog(incoming(), spkId)
+          && incoming().createdAt == request.time
+          && (
+            exists(/databases/$(database)/documents/workOrders/$(spkId))
+            || existsAfter(/databases/$(database)/documents/workOrders/$(spkId))
+          );
+
+        // Append-only audit logs cannot be altered
+        allow update: if false;
+        allow delete: if isValidId(spkId) && isValidId(logId);
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#818CF8" />
+    </linearGradient>
+    <linearGradient id="stitchGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#BAE6FD" />
+      <stop offset="100%" stop-color="#A7F3D0" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <!-- Embroidery hoop outer ring -->
+  <circle cx="256" cy="264" r="144" fill="none" stroke="#FFFFFF" stroke-width="22" opacity="0.96" />
+  <!-- Embroidery hoop screw clasp at top -->
+  <rect x="234" y="88" width="44" height="34" rx="10" fill="#FFFFFF" />
+  <rect x="218" y="99" width="76" height="12" rx="6" fill="#E0E7FF" />
+  <!-- Inner dashed stitch ring -->
+  <circle cx="256" cy="264" r="108" fill="none" stroke="url(#stitchGrad)" stroke-width="10" stroke-dasharray="18 14" stroke-linecap="round" />
+  <!-- Diagonal needle & thread stitch emblem -->
+  <path d="M188 308 L234 260 L264 286 L326 218" fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="326" cy="218" r="11" fill="#A7F3D0" />
+</svg>

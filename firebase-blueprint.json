@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "WorkOrder": {
+      "title": "WorkOrder",
+      "description": "Surat Perintah Kerja (SPK) produksi bordir yang dipantau secara real-time lintas cabang.",
+      "type": "object",
+      "properties": {
+        "noSpk": {
+          "type": "string",
+          "description": "Nomor unik atau kode referensi SPK",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "namaSpk": {
+          "type": "string",
+          "description": "Nama pesanan / proyek bordir",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "branch": {
+          "type": "string",
+          "description": "Cabang bordir tujuan pengerjaan SPK",
+          "enum": ["Bordir KTJ", "Bordir Sakura", "Bordir Candi Abang"],
+          "maxLength": 30
+        },
+        "targetQty": {
+          "type": "number",
+          "description": "Target jumlah pcs pengerjaan SPK"
+        },
+        "jenisBordir": {
+          "type": "string",
+          "description": "Jenis teknik atau kategori bordir",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "jarakBordir": {
+          "type": "string",
+          "description": "Keterangan posisi dan jarak bordir pada pakaian",
+          "maxLength": 160
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date",
+          "description": "Tanggal deadline pengerjaan format YYYY-MM-DD",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "priority": {
+          "type": "string",
+          "description": "Tingkat prioritas SPK",
+          "enum": ["Normal", "Urgent"],
+          "maxLength": 10
+        },
+        "dstStatus": {
+          "type": "string",
+          "description": "Kesiapan file film/DST untuk mesin bordir",
+          "enum": ["Ready", "Belum Ready"],
+          "maxLength": 20
+        },
+        "kodeBenang": {
+          "type": "string",
+          "description": "Catatan kode warna benang bordir",
+          "maxLength": 250
+        },
+        "designImage": {
+          "type": "string",
+          "description": "URL gambar atau Data URI Base64 terkompresi referensi desain",
+          "maxLength": 350000
+        },
+        "activePoints": {
+          "type": "array",
+          "description": "Daftar titik bordir yang aktif dikerjakan pada SPK ini (1-6 titik)"
+        },
+        "progress": {
+          "type": "object",
+          "description": "Peta jumlah pcs yang sudah selesai untuk masing-masing titik bordir"
+        },
+        "progressPercent": {
+          "type": "number",
+          "description": "Persentase progress keseluruhan SPK (0-100)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Status siklus SPK",
+          "enum": ["active", "completed"],
+          "maxLength": 20
+        },
+        "isHold": {
+          "type": "boolean",
+          "description": "Menandakan apakah SPK sedang berkendala atau ditahan sementara"
+        },
+        "holdReason": {
+          "type": "string",
+          "description": "Alasan kendala atau hold yang dilaporkan operator",
+          "maxLength": 250
+        },
+        "holdReportedBy": {
+          "type": "string",
+          "description": "Role atau cabang yang melaporkan kendala",
+          "maxLength": 50
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Role pembuat SPK",
+          "maxLength": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat SPK dibuat"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat SPK terakhir diubah"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat SPK mencapai selesai 100%"
+        }
+      },
+      "required": [
+        "noSpk",
+        "namaSpk",
+        "branch",
+        "targetQty",
+        "jenisBordir",
+        "jarakBordir",
+        "deadline",
+        "priority",
+        "dstStatus",
+        "kodeBenang",
+        "designImage",
+        "activePoints",
+        "progress",
+        "progressPercent",
+        "status",
+        "isHold",
+        "holdReason",
+        "holdReportedBy",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Catatan otomatis setiap aktivitas perubahan pada sebuah SPK.",
+      "type": "object",
+      "properties": {
+        "spkId": {
+          "type": "string",
+          "description": "ID dokumen SPK induk",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "actorRole": {
+          "type": "string",
+          "description": "Nama role atau cabang yang melakukan aksi",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "actionType": {
+          "type": "string",
+          "description": "Kategori aksi log",
+          "enum": ["created", "edited", "transferred", "progress", "hold", "resolved", "completed", "reopened"],
+          "maxLength": 20
+        },
+        "message": {
+          "type": "string",
+          "description": "Deskripsi aktivitas yang mudah dibaca",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat log dicatat"
+        }
+      },
+      "required": ["spkId", "actorRole", "actionType", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/workOrders/{spkId}": {
+      "schema": {
+        "$ref": "#/entities/WorkOrder"
+      },
+      "description": "Koleksi utama seluruh dokumen SPK (Work Order) bordir."
+    },
+    "/workOrders/{spkId}/logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ActivityLog"
+      },
+      "description": "Subkoleksi riwayat aktivitas otomatis untuk setiap SPK."
+    }
+  }
+}

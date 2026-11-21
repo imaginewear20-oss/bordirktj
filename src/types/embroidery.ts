@@ -1,0 +1,160 @@
+import { Timestamp } from 'firebase/firestore';
+
+export type BranchName = 'Bordir KTJ' | 'Bordir Sakura' | 'Bordir Candi Abang';
+
+export const ALL_BRANCHES: BranchName[] = [
+  'Bordir KTJ',
+  'Bordir Sakura',
+  'Bordir Candi Abang',
+];
+
+export type EmbroideryPoint =
+  | 'Dada Kiri'
+  | 'Dada Kanan'
+  | 'Lengan Kiri'
+  | 'Lengan Kanan'
+  | 'Badan Depan'
+  | 'Badan Belakang';
+
+export const EMBROIDERY_POINTS: EmbroideryPoint[] = [
+  'Dada Kiri',
+  'Dada Kanan',
+  'Lengan Kiri',
+  'Lengan Kanan',
+  'Badan Depan',
+  'Badan Belakang',
+];
+
+export type PriorityLevel = 'Normal' | 'Urgent';
+export type DstStatus = 'Ready' | 'Belum Ready';
+export type SpkStatus = 'active' | 'completed';
+
+export type UserRoleId = 'kepala_divisi' | 'ktj' | 'sakura' | 'candi_abang';
+
+export interface RoleSession {
+  id: UserRoleId;
+  label: string;
+  actorName: 'Kepala Divisi' | BranchName;
+  branch: BranchName | null;
+  isHead: boolean;
+}
+
+export type ActivityActionType =
+  | 'created'
+  | 'edited'
+  | 'transferred'
+  | 'progress'
+  | 'hold'
+  | 'resolved'
+  | 'completed'
+  | 'reopened';
+
+export interface WorkOrder {
+  id: string;
+  noSpk: string;
+  namaSpk: string;
+  branch: BranchName;
+  targetQty: number;
+  jenisBordir: string;
+  jarakBordir: string;
+  deadline: string; // YYYY-MM-DD
+  priority: PriorityLevel;
+  dstStatus: DstStatus;
+  kodeBenang: string;
+  designImage: string;
+  activePoints: EmbroideryPoint[];
+  progress: Partial<Record<EmbroideryPoint, number>>;
+  progressPercent: number;
+  status: SpkStatus;
+  isHold: boolean;
+  holdReason: string;
+  holdReportedBy: string;
+  createdBy: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+  completedAt?: Timestamp | null;
+}
+
+export interface WorkOrderFormInput {
+  noSpk: string;
+  namaSpk: string;
+  branch: BranchName;
+  targetQty: number;
+  jenisBordir: string;
+  jarakBordir: string;
+  deadline: string;
+  priority: PriorityLevel;
+  dstStatus: DstStatus;
+  kodeBenang: string;
+  designImage: string;
+  activePoints: EmbroideryPoint[];
+}
+
+export interface ActivityLog {
+  id: string;
+  spkId: string;
+  actorRole: string;
+  actionType: ActivityActionType;
+  message: string;
+  createdAt: Timestamp | null;
+}
+
+export const HOLD_REASON_PRESETS = [
+  'Benang habis',
+  'Mesin trouble',
+  'File DST error',
+  'Bahan belum lengkap',
+  'Menunggu konfirmasi desain',
+] as const;
+
+export const BRANCH_STYLES: Record<
+  BranchName,
+  {
+    badge: string;
+    softBg: string;
+    border: string;
+    activeRing: string;
+    accentText: string;
+    shortLabel: string;
+  }
+> = {
+  'Bordir KTJ': {
+    badge: 'bg-sky-100 text-sky-800',
+    softBg: 'bg-sky-50/70',
+    border: 'border-sky-200/80',
+    activeRing: 'ring-2 ring-sky-400 border-sky-300',
+    accentText: 'text-sky-700',
+    shortLabel: 'KTJ',
+  },
+  'Bordir Sakura': {
+    badge: 'bg-pink-100 text-pink-800',
+    softBg: 'bg-pink-50/70',
+    border: 'border-pink-200/80',
+    activeRing: 'ring-2 ring-pink-400 border-pink-300',
+    accentText: 'text-pink-700',
+    shortLabel: 'Sakura',
+  },
+  'Bordir Candi Abang': {
+    badge: 'bg-violet-100 text-violet-800',
+    softBg: 'bg-violet-50/70',
+    border: 'border-violet-200/80',
+    activeRing: 'ring-2 ring-violet-400 border-violet-300',
+    accentText: 'text-violet-700',
+    shortLabel: 'Candi Abang',
+  },
+};
+
+// Synchronized verbatim with firebase-blueprint.json constraints
+export const VALIDATION_LIMITS = {
+  noSpkMax: 50,
+  namaSpkMax: 120,
+  jenisBordirMax: 80,
+  jarakBordirMax: 160,
+  kodeBenangMax: 250,
+  designImageMax: 350000,
+  holdReasonMax: 250,
+  messageMax: 300,
+  targetQtyMin: 1,
+  targetQtyMax: 1000000,
+  deadlinePattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
+} as const;

@@ -1,0 +1,6 @@
+{
+  "name": "BordirTrack — Monitoring Progress Team Bordir",
+  "description": "Aplikasi web PWA real-time untuk monitoring progress kerja SPK team bordir antar cabang (KTJ, Sakura, Candi Abang) dengan Firebase Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
