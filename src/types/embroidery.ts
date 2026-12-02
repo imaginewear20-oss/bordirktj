@@ -14,7 +14,8 @@ export type EmbroideryPoint =
   | 'Lengan Kiri'
   | 'Lengan Kanan'
   | 'Badan Depan'
-  | 'Badan Belakang';
+  | 'Badan Belakang'
+  | 'Saku';
 
 export const EMBROIDERY_POINTS: EmbroideryPoint[] = [
   'Dada Kiri',
@@ -23,20 +24,24 @@ export const EMBROIDERY_POINTS: EmbroideryPoint[] = [
   'Lengan Kanan',
   'Badan Depan',
   'Badan Belakang',
+  'Saku',
 ];
 
 export type PriorityLevel = 'Normal' | 'Urgent';
 export type DstStatus = 'Ready' | 'Belum Ready';
 export type SpkStatus = 'active' | 'completed';
 
-export type UserRoleId = 'kepala_divisi' | 'ktj' | 'sakura' | 'candi_abang';
+export type UserRoleId = 'kepala_divisi' | 'ktj' | 'sakura' | 'candi_abang' | 'desainer';
+
+export type ActorRoleName = 'Kepala Divisi' | BranchName | 'Desainer Bordir';
 
 export interface RoleSession {
   id: UserRoleId;
   label: string;
-  actorName: 'Kepala Divisi' | BranchName;
+  actorName: ActorRoleName;
   branch: BranchName | null;
   isHead: boolean;
+  isDesigner: boolean;
 }
 
 export type ActivityActionType =
@@ -47,7 +52,36 @@ export type ActivityActionType =
   | 'hold'
   | 'resolved'
   | 'completed'
-  | 'reopened';
+  | 'reopened'
+  | 'file_uploaded'
+  | 'file_deleted';
+
+export interface EmbroideryFile {
+  id: string;
+  spkId: string;
+  fileName: string;
+  fileSize: number;
+  fileExt: string;
+  downloadUrl: string;
+  storagePath: string;
+  version: number;
+  uploadedBy: string;
+  uploadedAt: Timestamp | null;
+  notes: string;
+}
+
+export const ALLOWED_EMBROIDERY_FILE_EXTENSIONS = [
+  '.dst',
+  '.pes',
+  '.jef',
+  '.exp',
+  '.vp3',
+  '.xxx',
+  '.zip',
+  '.pdf',
+] as const;
+
+export const MAX_EMBROIDERY_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export interface WorkOrder {
   id: string;
@@ -73,6 +107,7 @@ export interface WorkOrder {
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
   completedAt?: Timestamp | null;
+  embroideryFileCount?: number;
 }
 
 export interface WorkOrderFormInput {

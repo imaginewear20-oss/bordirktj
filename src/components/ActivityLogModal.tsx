@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Clock,
   FileEdit,
+  FileUp,
+  FileX2,
   History,
   PlusCircle,
   TrendingUp,
@@ -43,6 +45,10 @@ function getActionMeta(actionType: ActivityActionType) {
       return { icon: CheckCircle2, bg: 'bg-emerald-100 text-emerald-700', label: 'Kendala Selesai' };
     case 'completed':
       return { icon: CheckCircle2, bg: 'bg-emerald-100 text-emerald-800', label: 'Selesai 100%' };
+    case 'file_uploaded':
+      return { icon: FileUp, bg: 'bg-teal-100 text-teal-700', label: 'File Bordir Diunggah' };
+    case 'file_deleted':
+      return { icon: FileX2, bg: 'bg-rose-100 text-rose-700', label: 'File Bordir Dihapus' };
     default:
       return { icon: FileEdit, bg: 'bg-slate-100 text-slate-700', label: 'Diperbarui' };
   }

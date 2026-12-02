@@ -386,7 +386,7 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
                 Checklist Titik Bordir Aktif <span className="text-rose-500">*</span>
               </span>
               <span className="text-xs text-slate-500 tabular-nums">
-                {activePoints.length} dari 6 titik dipilih
+                {activePoints.length} dari {EMBROIDERY_POINTS.length} titik dipilih
               </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">

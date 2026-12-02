@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -12,7 +13,6 @@ import {
 import {
   ActivityActionType,
   ActivityLog,
-  ALL_BRANCHES,
   BranchName,
   EMBROIDERY_POINTS,
   EmbroideryPoint,
@@ -139,8 +139,8 @@ export function subscribeWorkOrders(
 ): () => void {
   const colRef = collection(db, WORK_ORDERS_COLLECTION);
   const q = branchFilter
-    ? query(colRef, where('branch', '==', branchFilter))
-    : query(colRef, where('branch', 'in', ALL_BRANCHES));
+    ? query(colRef, where('branch', '==', branchFilter), limit(500))
+    : query(colRef, limit(500));
 
   return onSnapshot(
     q,
@@ -171,6 +171,7 @@ export function subscribeWorkOrders(
           createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
           updatedAt: d.updatedAt instanceof Timestamp ? d.updatedAt : null,
           completedAt: d.completedAt instanceof Timestamp ? d.completedAt : null,
+          embroideryFileCount: typeof d.embroideryFileCount === 'number' ? d.embroideryFileCount : 0,
         };
       });
       onData(items);
@@ -192,7 +193,7 @@ export function subscribeActivityLogs(
 ): () => void {
   const path = `${WORK_ORDERS_COLLECTION}/${spkId}/logs`;
   const logsRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'logs');
-  const q = query(logsRef, where('spkId', '==', spkId));
+  const q = query(logsRef, where('spkId', '==', spkId), limit(500));
 
   return onSnapshot(
     q,
@@ -328,6 +329,10 @@ export async function updateWorkOrder(
   const branchChanged = existingOrder.branch !== input.branch;
   const reopened = existingOrder.status === 'completed' && nextStatus === 'active';
 
+  const pointsChanged =
+    existingOrder.activePoints.length !== validPoints.length ||
+    existingOrder.activePoints.some((pt) => !validPoints.includes(pt));
+
   const changes: string[] = [];
   if (branchChanged) changes.push(`Cabang dipindah: ${existingOrder.branch} → ${input.branch}`);
   if (existingOrder.targetQty !== targetQty)
@@ -338,6 +343,7 @@ export async function updateWorkOrder(
     changes.push(`Prioritas: ${existingOrder.priority} → ${input.priority}`);
   if (existingOrder.dstStatus !== input.dstStatus)
     changes.push(`File DST: ${existingOrder.dstStatus} → ${input.dstStatus}`);
+  if (pointsChanged) changes.push(`Titik bordir aktif: ${validPoints.join(', ')}`);
   if (reopened) changes.push('SPK dibuka kembali menjadi Aktif');
 
   const logAction: ActivityActionType = branchChanged
@@ -552,9 +558,16 @@ export async function deleteWorkOrder(spkId: string): Promise<void> {
   const spkPath = `${WORK_ORDERS_COLLECTION}/${spkId}`;
   try {
     const logsRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'logs');
-    const logsSnap = await getDocs(query(logsRef, where('spkId', '==', spkId)));
+    const filesRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'embroideryFiles');
+    const [logsSnap, filesSnap] = await Promise.all([
+      getDocs(query(logsRef, where('spkId', '==', spkId), limit(500))),
+      getDocs(query(filesRef, where('spkId', '==', spkId), limit(100))),
+    ]);
     const batch = writeBatch(db);
     logsSnap.forEach((docSnap) => {
+      batch.delete(docSnap.ref);
+    });
+    filesSnap.forEach((docSnap) => {
       batch.delete(docSnap.ref);
     });
     batch.delete(doc(db, WORK_ORDERS_COLLECTION, spkId));

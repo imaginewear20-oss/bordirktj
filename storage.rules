@@ -1,0 +1,27 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny semua path lain
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Folder khusus file bordir per SPK
+    // Hanya file mesin bordir / dokumen yang diizinkan, maksimal 10 MB
+    match /embroidery-files/{spkId}/{fileName} {
+      allow read: if true;
+
+      allow create: if spkId.matches('^[a-zA-Z0-9_\\-]+$')
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && fileName.matches('(?i).*\\.(dst|pes|jef|exp|vp3|xxx|zip|pdf)$');
+
+      // Versi baru dibuat sebagai file baru, tidak menimpa file lama
+      allow update: if false;
+
+      allow delete: if spkId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+  }
+}

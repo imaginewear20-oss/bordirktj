@@ -29,7 +29,7 @@ service cloud.firestore {
     }
 
     function isValidActorRole(val) {
-      return val in ['Kepala Divisi', 'Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang'];
+      return val in ['Kepala Divisi', 'Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang', 'Desainer Bordir'];
     }
 
     function isValidPointCount(progressMap, key) {
@@ -44,14 +44,16 @@ service cloud.firestore {
           'Lengan Kiri',
           'Lengan Kanan',
           'Badan Depan',
-          'Badan Belakang'
+          'Badan Belakang',
+          'Saku'
         ])
         && isValidPointCount(progressMap, 'Dada Kiri')
         && isValidPointCount(progressMap, 'Dada Kanan')
         && isValidPointCount(progressMap, 'Lengan Kiri')
         && isValidPointCount(progressMap, 'Lengan Kanan')
         && isValidPointCount(progressMap, 'Badan Depan')
-        && isValidPointCount(progressMap, 'Badan Belakang');
+        && isValidPointCount(progressMap, 'Badan Belakang')
+        && isValidPointCount(progressMap, 'Saku');
     }
 
     // ===============================================================
@@ -103,7 +105,8 @@ service cloud.firestore {
           'createdBy',
           'createdAt',
           'updatedAt',
-          'completedAt'
+          'completedAt',
+          'embroideryFileCount'
         ])
         && data.noSpk is string && data.noSpk.size() >= 1 && data.noSpk.size() <= 50
         && data.namaSpk is string && data.namaSpk.size() >= 1 && data.namaSpk.size() <= 120
@@ -118,7 +121,7 @@ service cloud.firestore {
         && data.designImage is string && data.designImage.size() <= 350000
         && data.activePoints is list
         && data.activePoints.size() >= 1
-        && data.activePoints.size() <= 6
+        && data.activePoints.size() <= 7
         && data.activePoints[0] is string
         && data.activePoints.hasOnly([
           'Dada Kiri',
@@ -126,7 +129,8 @@ service cloud.firestore {
           'Lengan Kiri',
           'Lengan Kanan',
           'Badan Depan',
-          'Badan Belakang'
+          'Badan Belakang',
+          'Saku'
         ])
         && isValidProgressMap(data.progress)
         && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
@@ -137,7 +141,8 @@ service cloud.firestore {
         && data.createdBy is string && data.createdBy.size() <= 50 && isValidActorRole(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
-        && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp);
+        && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
+        && (!('embroideryFileCount' in data) || (data.embroideryFileCount is int && data.embroideryFileCount >= 0 && data.embroideryFileCount <= 1000));
     }
 
     // ===============================================================
@@ -149,9 +154,50 @@ service cloud.firestore {
         && data.spkId is string && data.spkId == parentSpkId && data.spkId.size() <= 128
         && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 50 && isValidActorRole(data.actorRole)
         && data.actionType is string && data.actionType.size() <= 20
-        && data.actionType in ['created', 'edited', 'transferred', 'progress', 'hold', 'resolved', 'completed', 'reopened']
+        && data.actionType in ['created', 'edited', 'transferred', 'progress', 'hold', 'resolved', 'completed', 'reopened', 'file_uploaded', 'file_deleted']
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
         && data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Validation Blueprint: EmbroideryFile
+    // ===============================================================
+    function isValidEmbroideryFile(data, parentSpkId) {
+      return data.keys().hasAll([
+          'spkId',
+          'fileName',
+          'fileSize',
+          'fileExt',
+          'downloadUrl',
+          'storagePath',
+          'version',
+          'uploadedBy',
+          'uploadedAt',
+          'notes'
+        ])
+        && data.keys().hasOnly([
+          'spkId',
+          'fileName',
+          'fileSize',
+          'fileExt',
+          'downloadUrl',
+          'storagePath',
+          'version',
+          'uploadedBy',
+          'uploadedAt',
+          'notes'
+        ])
+        && data.spkId is string && data.spkId == parentSpkId && data.spkId.size() <= 128
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.fileSize is int && data.fileSize >= 1 && data.fileSize <= 10485760
+        && data.fileExt is string && data.fileExt.size() <= 10
+        && data.fileExt in ['.dst', '.pes', '.jef', '.exp', '.vp3', '.xxx', '.zip', '.pdf']
+        && data.downloadUrl is string && data.downloadUrl.size() >= 1 && data.downloadUrl.size() <= 2000
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 400
+        && data.version is int && data.version >= 1 && data.version <= 1000
+        && data.uploadedBy is string && data.uploadedBy == 'Desainer Bordir' && data.uploadedBy.size() <= 50
+        && data.uploadedAt is timestamp
+        && data.notes is string && data.notes.size() <= 250;
     }
 
     // ===============================================================
@@ -160,7 +206,7 @@ service cloud.firestore {
     match /workOrders/{spkId} {
       // PIN-only internal workshop access (no Firebase Auth per user specification)
       allow get: if isValidId(spkId);
-      allow list: if resource.data.branch in ['Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang'];
+      allow list: if request.query.limit <= 500;
 
       allow create: if isValidId(spkId)
         && isValidWorkOrder(incoming())
@@ -202,6 +248,9 @@ service cloud.firestore {
             'completedAt',
             'updatedAt'
           ])
+          ||
+          // Action 4: Desainer Bordir sync embroideryFileCount only (cannot modify production data)
+          incoming().diff(existing()).affectedKeys().hasOnly(['embroideryFileCount', 'updatedAt'])
         );
 
       allow delete: if isValidId(spkId);
@@ -211,7 +260,7 @@ service cloud.firestore {
       // ===============================================================
       match /logs/{logId} {
         allow get: if isValidId(spkId) && isValidId(logId);
-        allow list: if resource.data.spkId == spkId;
+        allow list: if isValidId(spkId) && request.query.limit <= 500;
 
         allow create: if isValidId(spkId)
           && isValidId(logId)
@@ -225,6 +274,27 @@ service cloud.firestore {
         // Append-only audit logs cannot be altered
         allow update: if false;
         allow delete: if isValidId(spkId) && isValidId(logId);
+      }
+
+      // ===============================================================
+      // Subcollection: /workOrders/{spkId}/embroideryFiles/{fileId}
+      // ===============================================================
+      match /embroideryFiles/{fileId} {
+        allow get: if isValidId(spkId) && isValidId(fileId);
+        allow list: if isValidId(spkId) && request.query.limit <= 100;
+
+        allow create: if isValidId(spkId)
+          && isValidId(fileId)
+          && isValidEmbroideryFile(incoming(), spkId)
+          && incoming().uploadedAt == request.time
+          && exists(/databases/$(database)/documents/workOrders/$(spkId));
+
+        // Immutable version metadata (uploading a replacement creates a new version doc)
+        allow update: if false;
+
+        allow delete: if isValidId(spkId)
+          && isValidId(fileId)
+          && existing().uploadedBy == 'Desainer Bordir';
       }
     }
   }

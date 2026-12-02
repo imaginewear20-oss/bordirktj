@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Building2, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Building2, LockKeyhole, PenTool, ShieldCheck } from 'lucide-react';
 import { ROLE_OPTIONS, verifyRolePin } from '../lib/authPin';
 import { BRANCH_STYLES, RoleSession, UserRoleId } from '../types/embroidery';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -82,6 +82,8 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({ onLoginSuccess }
                         setError('');
                       }}
                       className={`min-h-[68px] flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                        role.isDesigner ? 'sm:col-span-2' : ''
+                      } ${
                         isSelected
                           ? 'border-indigo-400 bg-indigo-50/70 ring-2 ring-indigo-200'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
@@ -91,11 +93,15 @@ export const PinLoginScreen: React.FC<PinLoginScreenProps> = ({ onLoginSuccess }
                         className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                           role.isHead
                             ? 'bg-indigo-100 text-indigo-700'
-                            : branchStyle?.badge || 'bg-slate-100 text-slate-700'
+                            : role.isDesigner
+                              ? 'bg-teal-100 text-teal-700'
+                              : branchStyle?.badge || 'bg-slate-100 text-slate-700'
                         }`}
                       >
                         {role.isHead ? (
                           <ShieldCheck className="h-5 w-5" />
+                        ) : role.isDesigner ? (
+                          <PenTool className="h-5 w-5" />
                         ) : (
                           <Building2 className="h-5 w-5" />
                         )}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Archive,
@@ -42,12 +43,14 @@ import { HoldReportModal } from './components/HoldReportModal';
 import { ActivityLogModal } from './components/ActivityLogModal';
 import { DesignPreviewModal } from './components/DesignPreviewModal';
 import { ConfirmModal } from './components/ConfirmModal';
+import { DesignerPage } from './components/DesignerPage';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ToastContainer, ToastItem } from './components/ToastContainer';
 
 type TabMode = 'active' | 'completed';
 
 export default function App() {
+  const navigate = useNavigate();
   const [session, setSession] = useState<RoleSession | null>(() => loadRoleSession());
   const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -94,7 +97,8 @@ export default function App() {
 
     setLoading(true);
     setSyncError(null);
-    const branchScope: BranchName | null = session.isHead ? null : session.branch;
+    const branchScope: BranchName | null =
+      session.isHead || session.isDesigner ? null : session.branch;
 
     const unsubscribe = subscribeWorkOrders(
       branchScope,
@@ -119,6 +123,7 @@ export default function App() {
     setActiveTab('active');
     setOnlyHold(false);
     setSearchQuery('');
+    navigate(newSession.isDesigner ? '/desainer' : '/', { replace: true });
     pushToast('success', `Selamat datang, ${newSession.label}.`);
   };
 
@@ -128,6 +133,7 @@ export default function App() {
     setOrders([]);
     setFormOpen(false);
     setEditingOrder(null);
+    navigate('/', { replace: true });
   };
 
   // Derived filtered lists
@@ -185,10 +191,11 @@ export default function App() {
 
   // Handlers
   const handleSaveSpk = async (input: WorkOrderFormInput, existing: WorkOrder | null) => {
-    if (!session) return;
+    if (!session || session.isDesigner) return;
+    const actor = session.actorName as 'Kepala Divisi' | BranchName;
     if (existing) {
       const movedBranch = existing.branch !== input.branch;
-      await updateWorkOrder(existing, input, session.actorName);
+      await updateWorkOrder(existing, input, actor);
       pushToast(
         'success',
         movedBranch
@@ -196,7 +203,7 @@ export default function App() {
           : `SPK ${input.noSpk} berhasil diperbarui.`
       );
     } else {
-      await createWorkOrder(input, session.actorName);
+      await createWorkOrder(input, actor);
       pushToast('success', `SPK ${input.noSpk} berhasil ditambahkan ke ${input.branch}.`);
     }
   };
@@ -206,9 +213,10 @@ export default function App() {
     point: EmbroideryPoint,
     nextCount: number
   ) => {
-    if (!session) return;
+    if (!session || session.isDesigner) return;
+    const actor = session.actorName as 'Kepala Divisi' | BranchName;
     try {
-      const { completedNow } = await updatePointProgress(order, point, nextCount, session.actorName);
+      const { completedNow } = await updatePointProgress(order, point, nextCount, actor);
       if (completedNow) {
         pushToast(
           'success',
@@ -226,15 +234,17 @@ export default function App() {
   };
 
   const handleReportHold = async (order: WorkOrder, reason: string) => {
-    if (!session) return;
-    await reportWorkOrderHold(order, reason, session.actorName);
+    if (!session || session.isDesigner) return;
+    const actor = session.actorName as 'Kepala Divisi' | BranchName;
+    await reportWorkOrderHold(order, reason, actor);
     pushToast('error', `Kendala pada SPK ${order.noSpk} dilaporkan.`);
   };
 
   const handleResolveHold = async (order: WorkOrder) => {
-    if (!session) return;
+    if (!session || session.isDesigner) return;
+    const actor = session.actorName as 'Kepala Divisi' | BranchName;
     try {
-      await resolveWorkOrderHold(order, session.actorName);
+      await resolveWorkOrderHold(order, actor);
       pushToast('success', `Kendala pada SPK ${order.noSpk} telah diselesaikan.`);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Gagal menyelesaikan kendala.');
@@ -287,7 +297,48 @@ export default function App() {
   if (!session) {
     return (
       <>
-        <PinLoginScreen onLoginSuccess={handleLoginSuccess} />
+        <Routes>
+          <Route path="*" element={<PinLoginScreen onLoginSuccess={handleLoginSuccess} />} />
+        </Routes>
+        <OfflineIndicator />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  // Strict Route Isolation: Desainer Bordir ONLY allowed on /desainer
+  if (session.isDesigner) {
+    return (
+      <>
+        <Routes>
+          <Route
+            path="/desainer"
+            element={
+              <DesignerPage
+                session={session}
+                orders={orders}
+                loading={loading}
+                syncError={syncError}
+                onLogout={handleLogout}
+                onOpenActivityLog={(o) => setActivityLogOrder(o)}
+                onOpenDesignPreview={(o) => setDesignPreviewOrder(o)}
+                onToast={pushToast}
+              />
+            }
+          />
+          <Route path="*" element={<Navigate to="/desainer" replace />} />
+        </Routes>
+
+        <ActivityLogModal
+          order={activityLogOrder}
+          onClose={() => setActivityLogOrder(null)}
+        />
+
+        <DesignPreviewModal
+          order={designPreviewOrder}
+          onClose={() => setDesignPreviewOrder(null)}
+        />
+
         <OfflineIndicator />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
@@ -296,7 +347,7 @@ export default function App() {
 
   const branchBadgeStyle = session.branch ? BRANCH_STYLES[session.branch].badge : 'bg-indigo-100 text-indigo-800';
 
-  return (
+  const mainDashboard = (
     <div className="min-h-dvh bg-[#FAF9F6] text-slate-800 flex flex-col">
       {/* Compact Sticky Top Navigation Bar (Mobile Sticky Cap Compliant) */}
       <header className="sticky top-0 z-30 h-16 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
@@ -721,5 +772,14 @@ export default function App() {
       <OfflineIndicator />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
+  );
+
+  // Strict Route Isolation: Kepala Divisi & Operator CANNOT open /desainer
+  return (
+    <Routes>
+      <Route path="/" element={mainDashboard} />
+      <Route path="/desainer" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }

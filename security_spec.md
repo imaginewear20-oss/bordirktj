@@ -10,7 +10,7 @@ Therefore, Firestore Security Rules enforce **strict Zero-Trust Data Integrity, 
 1. **Default Deny**: Any collection path other than `/workOrders/{spkId}` and `/workOrders/{spkId}/logs/{logId}` MUST be denied (`allow read, write: if false;`).
 2. **Strict Schema & No Shadow Fields**: Every `WorkOrder` document MUST have all required keys and ONLY allowlisted keys.
 3. **Branch & Status Enums**: `branch` MUST be one of `Bordir KTJ`, `Bordir Sakura`, `Bordir Candi Abang`; `priority` MUST be `Normal` or `Urgent`; `dstStatus` MUST be `Ready` or `Belum Ready`; `status` MUST be `active` or `completed`.
-4. **Active Points Guard**: `activePoints` MUST be a list of 1–6 unique-domain values restricted to `['Dada Kiri', 'Dada Kanan', 'Lengan Kiri', 'Lengan Kanan', 'Badan Depan', 'Badan Belakang']`.
+4. **Active Points Guard**: `activePoints` MUST be a list of 1–7 unique-domain values restricted to `['Dada Kiri', 'Dada Kanan', 'Lengan Kiri', 'Lengan Kanan', 'Badan Depan', 'Badan Belakang', 'Saku']`.
 5. **Progress Map Guard**: `progress` MUST be a map containing only valid embroidery point keys with integer values between `0` and `1000000`.
 6. **Volumetric Limits (Anti-DoW)**: Every string has strict `.size()` limits (`designImage <= 350000`, `noSpk <= 50`, `namaSpk <= 120`, `holdReason <= 250`, etc.).
 7. **Path Variable Hardening**: Every single-document operation validates `isValidId(spkId)` / `isValidId(logId)` against `^[a-zA-Z0-9_\-]+$` and length `<= 128`.

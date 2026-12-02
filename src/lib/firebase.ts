@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import appletFirebaseConfig from '../../firebase-applet-config.json';
 
 // Allow optional Vite env overrides for Vercel deployments while defaulting to firebase-applet-config.json
@@ -20,6 +21,7 @@ const app = initializeApp(firebaseConfig);
 export const db = firestoreDatabaseId
   ? getFirestore(app, firestoreDatabaseId)
   : getFirestore(app);
+export const storage = getStorage(app);
 
 export enum OperationType {
   CREATE = 'create',

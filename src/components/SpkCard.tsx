@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
   Check,
   CheckCircle2,
+  Download,
   Edit3,
+  FileCheck2,
   FileCode2,
   Flame,
   History,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   BRANCH_STYLES,
+  EmbroideryFile,
   EmbroideryPoint,
   RoleSession,
   WorkOrder,
@@ -26,6 +29,7 @@ import {
   formatIndonesianDate,
   getDeadlineStatus,
 } from '../lib/workOrderService';
+import { formatFileSize, subscribeEmbroideryFiles } from '../lib/embroideryFileService';
 
 interface SpkCardProps {
   order: WorkOrder;
@@ -54,11 +58,22 @@ export const SpkCard: React.FC<SpkCardProps> = ({
   const [savingPoint, setSavingPoint] = useState<EmbroideryPoint | null>(null);
   const [draftCounts, setDraftCounts] = useState<Partial<Record<EmbroideryPoint, string>>>({});
   const [resolvingHold, setResolvingHold] = useState(false);
+  const [embroideryFiles, setEmbroideryFiles] = useState<EmbroideryFile[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeEmbroideryFiles(
+      order.id,
+      (items) => setEmbroideryFiles(items),
+      () => setEmbroideryFiles([])
+    );
+    return () => unsub();
+  }, [order.id]);
 
   const branchStyle = BRANCH_STYLES[order.branch];
   const deadlineStatus = order.status === 'completed' ? 'normal' : getDeadlineStatus(order.deadline);
   const remainingPcs = calculateRemainingPcs(order);
   const isCompleted = order.status === 'completed';
+  const hasEmbroideryFiles = embroideryFiles.length > 0 || (order.embroideryFileCount ?? 0) > 0;
 
   const handleCommitPoint = async (point: EmbroideryPoint, nextVal: number) => {
     const clamped = Math.max(0, Math.min(order.targetQty, Math.round(nextVal)));
@@ -181,6 +196,17 @@ export const SpkCard: React.FC<SpkCardProps> = ({
             <FileCode2 className="h-3.5 w-3.5" />
             DST {order.dstStatus}
           </span>
+
+          {hasEmbroideryFiles ? (
+            <span className="inline-flex items-center gap-1 rounded-xl bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-800">
+              <FileCheck2 className="h-3.5 w-3.5" />
+              File bordir tersedia
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-xl bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
+              Belum ada file bordir
+            </span>
+          )}
         </div>
 
         {/* Hold Alert Box when active */}
@@ -248,6 +274,57 @@ export const SpkCard: React.FC<SpkCardProps> = ({
             </div>
           )}
         </div>
+
+        {/* Embroidery Files Download List (Operator & Kepala Divisi) */}
+        {embroideryFiles.length > 0 && (
+          <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-teal-900">
+                File Bordir Siap Unduh ({embroideryFiles.length})
+              </span>
+              <span className="text-[11px] font-medium text-teal-700">
+                Terbaru: v{embroideryFiles[0].version}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {embroideryFiles.map((file, idx) => (
+                <div
+                  key={file.id}
+                  className="flex items-center justify-between gap-2 rounded-xl bg-white border border-teal-100 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span
+                        className={`font-mono font-bold ${
+                          idx === 0 ? 'text-teal-700' : 'text-slate-500'
+                        }`}
+                      >
+                        v{file.version}
+                      </span>
+                      <span className="font-semibold text-slate-800 truncate" title={file.fileName}>
+                        {file.fileName}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 tabular-nums">
+                      {formatFileSize(file.fileSize)}
+                      {idx === 0 ? ' · Versi terbaru' : ''}
+                    </p>
+                  </div>
+                  <a
+                    href={file.downloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download={file.fileName}
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600 transition-colors whitespace-nowrap"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Unduh
+                  </a>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Overall Progress Bar (Sky to Mint Soft Pastel Gradient) */}
         <div className="pt-1">
