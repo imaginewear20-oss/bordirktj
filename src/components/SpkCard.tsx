@@ -20,8 +20,9 @@ import {
 import {
   BRANCH_STYLES,
   EmbroideryFile,
-  EmbroideryPoint,
+  EmbroideryPointTask,
   RoleSession,
+  TASK_STATUS_STYLES,
   WorkOrder,
 } from '../types/embroidery';
 import {
@@ -34,7 +35,7 @@ import { formatFileSize, subscribeEmbroideryFiles } from '../lib/embroideryFileS
 interface SpkCardProps {
   order: WorkOrder;
   session: RoleSession;
-  onUpdatePoint: (order: WorkOrder, point: EmbroideryPoint, nextCount: number) => Promise<void>;
+  onUpdatePoint: (order: WorkOrder, pointId: string, nextCount: number) => Promise<void>;
   onOpenHoldModal: (order: WorkOrder) => void;
   onResolveHold: (order: WorkOrder) => Promise<void>;
   onOpenActivityLog: (order: WorkOrder) => void;
@@ -55,8 +56,8 @@ export const SpkCard: React.FC<SpkCardProps> = ({
   onDelete,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const [savingPoint, setSavingPoint] = useState<EmbroideryPoint | null>(null);
-  const [draftCounts, setDraftCounts] = useState<Partial<Record<EmbroideryPoint, string>>>({});
+  const [savingPointId, setSavingPointId] = useState<string | null>(null);
+  const [draftCounts, setDraftCounts] = useState<Record<string, string>>({});
   const [resolvingHold, setResolvingHold] = useState(false);
   const [embroideryFiles, setEmbroideryFiles] = useState<EmbroideryFile[]>([]);
 
@@ -74,19 +75,20 @@ export const SpkCard: React.FC<SpkCardProps> = ({
   const remainingPcs = calculateRemainingPcs(order);
   const isCompleted = order.status === 'completed';
   const hasEmbroideryFiles = embroideryFiles.length > 0 || (order.embroideryFileCount ?? 0) > 0;
+  const completedTasksCount = order.points.filter((pt) => pt.status === 'completed').length;
 
-  const handleCommitPoint = async (point: EmbroideryPoint, nextVal: number) => {
-    const clamped = Math.max(0, Math.min(order.targetQty, Math.round(nextVal)));
-    setSavingPoint(point);
+  const handleCommitPoint = async (task: EmbroideryPointTask, nextVal: number) => {
+    const clamped = Math.max(0, Math.min(task.targetQty, Math.round(nextVal)));
+    setSavingPointId(task.id);
     try {
-      await onUpdatePoint(order, point, clamped);
+      await onUpdatePoint(order, task.id, clamped);
       setDraftCounts((prev) => {
         const next = { ...prev };
-        delete next[point];
+        delete next[task.id];
         return next;
       });
     } finally {
-      setSavingPoint(null);
+      setSavingPointId(null);
     }
   };
 
@@ -342,39 +344,59 @@ export const SpkCard: React.FC<SpkCardProps> = ({
           </div>
         </div>
 
-        {/* Embroidery Points Section */}
+        {/* Dynamic Embroidery Point Tasks Section */}
         <div className="pt-2 border-t border-slate-100 space-y-2.5">
-          <p className="text-xs font-semibold text-slate-500">
-            Titik Bordir Aktif ({order.activePoints.length})
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-500">
+              Task Titik Bordir ({order.points.length})
+            </p>
+            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+              {completedTasksCount}/{order.points.length} selesai
+            </span>
+          </div>
 
-          {!session.isHead && !isCompleted ? (
-            /* OPERATOR MOBILE-FIRST INTERACTIVE PROGRESS CONTROLS */
+          {order.points.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-[#FAF9F6] px-3 py-3 text-xs text-slate-500">
+              Belum ada task titik bordir pada SPK ini.
+            </div>
+          ) : !session.isHead && !isCompleted ? (
+            /* OPERATOR MOBILE-FIRST INTERACTIVE TASK PROGRESS CONTROLS */
             <div className="space-y-2.5">
-              {order.activePoints.map((point) => {
-                const currentCount = Math.round(Number(order.progress[point] ?? 0));
-                const isPointDone = currentCount >= order.targetQty;
-                const isSaving = savingPoint === point;
-                const draftValue = draftCounts[point];
+              {order.points.map((task) => {
+                const currentCount = Math.round(Number(task.doneQty ?? 0));
+                const isPointDone = currentCount >= task.targetQty;
+                const isSaving = savingPointId === task.id;
+                const draftValue = draftCounts[task.id];
                 const displayValue = draftValue !== undefined ? draftValue : String(currentCount);
-                const pointPct = Math.min(100, Math.round((currentCount / order.targetQty) * 100));
+                const pointPct = Math.min(
+                  100,
+                  Math.round((currentCount / Math.max(1, task.targetQty)) * 100)
+                );
+                const statusStyle = TASK_STATUS_STYLES[task.status];
 
                 return (
                   <div
-                    key={point}
+                    key={task.id}
                     className={`rounded-xl border p-3 transition-colors ${
                       isPointDone
                         ? 'border-emerald-200 bg-emerald-50/50'
                         : 'border-slate-200/80 bg-[#FAF9F6]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
-                        {isPointDone && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
-                        {point}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-sm font-bold text-slate-800 flex items-center gap-1.5 truncate">
+                          {isPointDone && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
+                          <span className="truncate">{task.name}</span>
+                        </span>
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-bold ${statusStyle.badge}`}
+                        >
+                          {statusStyle.label}
+                        </span>
+                      </div>
                       <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
-                        {currentCount.toLocaleString('id-ID')} / {order.targetQty.toLocaleString('id-ID')} pcs ({pointPct}%)
+                        {currentCount.toLocaleString('id-ID')} / {task.targetQty.toLocaleString('id-ID')} pcs ({pointPct}%)
                       </span>
                     </div>
 
@@ -384,21 +406,21 @@ export const SpkCard: React.FC<SpkCardProps> = ({
                           type="number"
                           inputMode="numeric"
                           min={0}
-                          max={order.targetQty}
+                          max={task.targetQty}
                           value={displayValue}
                           disabled={isSaving}
                           onChange={(e) =>
-                            setDraftCounts((prev) => ({ ...prev, [point]: e.target.value }))
+                            setDraftCounts((prev) => ({ ...prev, [task.id]: e.target.value }))
                           }
                           onBlur={() => {
                             if (draftValue !== undefined) {
                               const parsed = Number(draftValue);
                               if (Number.isFinite(parsed) && parsed !== currentCount) {
-                                void handleCommitPoint(point, parsed);
+                                void handleCommitPoint(task, parsed);
                               } else {
                                 setDraftCounts((prev) => {
                                   const next = { ...prev };
-                                  delete next[point];
+                                  delete next[task.id];
                                   return next;
                                 });
                               }
@@ -409,14 +431,14 @@ export const SpkCard: React.FC<SpkCardProps> = ({
                               e.currentTarget.blur();
                             }
                           }}
-                          aria-label={`Jumlah selesai titik ${point}`}
+                          aria-label={`Jumlah selesai titik ${task.name}`}
                           className="w-24 min-h-[44px] rounded-xl border border-slate-200 bg-white px-3 text-center font-mono text-sm font-semibold tabular-nums text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
                         />
                         {draftValue !== undefined && Number(draftValue) !== currentCount && (
                           <button
                             type="button"
                             disabled={isSaving}
-                            onClick={() => void handleCommitPoint(point, Number(draftValue))}
+                            onClick={() => void handleCommitPoint(task, Number(draftValue))}
                             className="min-h-[44px] px-3 rounded-xl bg-indigo-500 text-white text-xs font-semibold hover:bg-indigo-600 transition-colors cursor-pointer"
                           >
                             Simpan
@@ -428,7 +450,7 @@ export const SpkCard: React.FC<SpkCardProps> = ({
                         <button
                           type="button"
                           disabled={isSaving || isPointDone}
-                          onClick={() => void handleCommitPoint(point, currentCount + 10)}
+                          onClick={() => void handleCommitPoint(task, currentCount + 10)}
                           className="min-h-[44px] min-w-[58px] rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-sm font-bold text-indigo-700 hover:bg-indigo-100 active:scale-[0.98] transition-all disabled:opacity-40 cursor-pointer tabular-nums"
                         >
                           +10
@@ -436,7 +458,7 @@ export const SpkCard: React.FC<SpkCardProps> = ({
                         <button
                           type="button"
                           disabled={isSaving || isPointDone}
-                          onClick={() => void handleCommitPoint(point, order.targetQty)}
+                          onClick={() => void handleCommitPoint(task, task.targetQty)}
                           className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-white hover:bg-emerald-600 active:scale-[0.98] transition-all disabled:opacity-40 cursor-pointer whitespace-nowrap"
                         >
                           <Check className="h-4 w-4" />
@@ -449,27 +471,42 @@ export const SpkCard: React.FC<SpkCardProps> = ({
               })}
             </div>
           ) : (
-            /* COMPACT SUMMARY LIST (KEPALA DIVISI OR ARCHIVED SPK) */
+            /* COMPACT TASK SUMMARY LIST (KEPALA DIVISI OR ARCHIVED SPK) */
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {order.activePoints.map((point) => {
-                const done = Math.round(Number(order.progress[point] ?? 0));
-                const pct = Math.min(100, Math.round((done / order.targetQty) * 100));
-                const pointDone = done >= order.targetQty;
+              {order.points.map((task) => {
+                const done = Math.round(Number(task.doneQty ?? 0));
+                const pct = Math.min(100, Math.round((done / Math.max(1, task.targetQty)) * 100));
+                const pointDone = done >= task.targetQty;
+                const statusStyle = TASK_STATUS_STYLES[task.status];
 
                 return (
                   <div
-                    key={point}
-                    className="rounded-xl bg-[#FAF9F6] px-3 py-2 flex flex-col gap-1.5"
+                    key={task.id}
+                    className={`rounded-xl px-3 py-2.5 flex flex-col gap-1.5 border ${
+                      pointDone
+                        ? 'border-emerald-200/70 bg-emerald-50/40'
+                        : 'border-slate-200/60 bg-[#FAF9F6]'
+                    }`}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-700 truncate">{point}</span>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-700 truncate" title={task.name}>
+                        {task.name}
+                      </span>
+                      <span
+                        className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold ${statusStyle.badge}`}
+                      >
+                        {statusStyle.label}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
                       <span
                         className={`font-mono font-semibold tabular-nums ${
                           pointDone ? 'text-emerald-700' : 'text-slate-600'
                         }`}
                       >
-                        {done}/{order.targetQty}
+                        {done.toLocaleString('id-ID')} / {task.targetQty.toLocaleString('id-ID')} pcs
                       </span>
+                      <span className="font-mono text-slate-500 tabular-nums">{pct}%</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
                       <div

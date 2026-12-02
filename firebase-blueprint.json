@@ -67,13 +67,17 @@
           "description": "URL gambar atau Data URI Base64 terkompresi referensi desain",
           "maxLength": 350000
         },
+        "points": {
+          "type": "array",
+          "description": "Daftar task titik bordir dinamis (1-30 item): { id, name, targetQty, doneQty, status }"
+        },
         "activePoints": {
           "type": "array",
-          "description": "Daftar titik bordir yang aktif dikerjakan pada SPK ini (1-7 titik, termasuk Saku)"
+          "description": "Field legacy opsional dari dokumen SPK lama (dipertahankan untuk kompatibilitas mundur)"
         },
         "progress": {
           "type": "object",
-          "description": "Peta jumlah pcs yang sudah selesai untuk masing-masing titik bordir"
+          "description": "Field legacy opsional peta progress titik bordir lama (dipertahankan untuk kompatibilitas mundur)"
         },
         "progressPercent": {
           "type": "number",
@@ -136,8 +140,6 @@
         "dstStatus",
         "kodeBenang",
         "designImage",
-        "activePoints",
-        "progress",
         "progressPercent",
         "status",
         "isHold",

@@ -15,7 +15,6 @@ import {
   ALL_BRANCHES,
   BRANCH_STYLES,
   BranchName,
-  EmbroideryPoint,
   RoleSession,
   WorkOrder,
   WorkOrderFormInput,
@@ -160,6 +159,7 @@ export default function App() {
           order.jenisBordir,
           order.kodeBenang,
           order.holdReason,
+          ...order.points.map((pt) => pt.name),
         ]
           .join(' ')
           .toLowerCase();
@@ -210,20 +210,21 @@ export default function App() {
 
   const handleUpdatePoint = async (
     order: WorkOrder,
-    point: EmbroideryPoint,
+    pointId: string,
     nextCount: number
   ) => {
     if (!session || session.isDesigner) return;
     const actor = session.actorName as 'Kepala Divisi' | BranchName;
     try {
-      const { completedNow } = await updatePointProgress(order, point, nextCount, actor);
+      const { completedNow, pointName, pointTargetQty, nextCount: savedCount } =
+        await updatePointProgress(order, pointId, nextCount, actor);
       if (completedNow) {
         pushToast(
           'success',
           `SPK ${order.noSpk} mencapai 100% dan otomatis dipindahkan ke Tab Arsip.`
         );
       } else {
-        pushToast('info', `${point} diupdate: ${nextCount}/${order.targetQty} pcs.`);
+        pushToast('info', `${pointName} diupdate: ${savedCount}/${pointTargetQty} pcs.`);
       }
     } catch (err) {
       pushToast(
@@ -533,7 +534,7 @@ export default function App() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari No. SPK, nama pesanan, atau benang..."
+                placeholder="Cari No. SPK, pesanan, titik bordir, benang..."
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-[#FAF9F6] pl-10 pr-9 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
               />
               {searchQuery && (

@@ -32,6 +32,36 @@ service cloud.firestore {
       return val in ['Kepala Divisi', 'Bordir KTJ', 'Bordir Sakura', 'Bordir Candi Abang', 'Desainer Bordir'];
     }
 
+    // Dynamic embroidery point task validation (Revisi 2)
+    function isValidPointTask(task) {
+      return task is map
+        && task.keys().hasAll(['id', 'name', 'targetQty', 'doneQty', 'status'])
+        && task.keys().hasOnly(['id', 'name', 'targetQty', 'doneQty', 'status'])
+        && isValidId(task.id)
+        && task.name is string && task.name.size() >= 1 && task.name.size() <= 80
+        && task.targetQty is int && task.targetQty >= 1 && task.targetQty <= 1000000
+        && task.doneQty is int && task.doneQty >= 0 && task.doneQty <= task.targetQty
+        && task.status is string && task.status.size() <= 20
+        && task.status in ['pending', 'in_progress', 'completed'];
+    }
+
+    function isValidPointsList(points) {
+      return points is list
+        && points.size() >= 1
+        && points.size() <= 30
+        && isValidPointTask(points[0]);
+    }
+
+    // Legacy compatibility validators for older SPK docs that still carry activePoints/progress
+    function isValidLegacyActivePoints(activePoints) {
+      return activePoints is list
+        && activePoints.size() >= 1
+        && activePoints.size() <= 30
+        && activePoints[0] is string
+        && activePoints[0].size() >= 1
+        && activePoints[0].size() <= 80;
+    }
+
     function isValidPointCount(progressMap, key) {
       return !(key in progressMap) || (progressMap[key] is int && progressMap[key] >= 0 && progressMap[key] <= 1000000);
     }
@@ -72,8 +102,6 @@ service cloud.firestore {
           'dstStatus',
           'kodeBenang',
           'designImage',
-          'activePoints',
-          'progress',
           'progressPercent',
           'status',
           'isHold',
@@ -95,6 +123,7 @@ service cloud.firestore {
           'dstStatus',
           'kodeBenang',
           'designImage',
+          'points',
           'activePoints',
           'progress',
           'progressPercent',
@@ -119,20 +148,10 @@ service cloud.firestore {
         && data.dstStatus is string && data.dstStatus.size() <= 20 && data.dstStatus in ['Ready', 'Belum Ready']
         && data.kodeBenang is string && data.kodeBenang.size() <= 250
         && data.designImage is string && data.designImage.size() <= 350000
-        && data.activePoints is list
-        && data.activePoints.size() >= 1
-        && data.activePoints.size() <= 7
-        && data.activePoints[0] is string
-        && data.activePoints.hasOnly([
-          'Dada Kiri',
-          'Dada Kanan',
-          'Lengan Kiri',
-          'Lengan Kanan',
-          'Badan Depan',
-          'Badan Belakang',
-          'Saku'
-        ])
-        && isValidProgressMap(data.progress)
+        && (('points' in data) || ('activePoints' in data && 'progress' in data))
+        && (!('points' in data) || isValidPointsList(data.points))
+        && (!('activePoints' in data) || isValidLegacyActivePoints(data.activePoints))
+        && (!('progress' in data) || isValidProgressMap(data.progress))
         && data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100
         && data.status is string && data.status.size() <= 20 && data.status in ['active', 'completed']
         && data.isHold is bool
@@ -219,13 +238,13 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Operator progress update (auto-completes when 100%)
-          incoming().diff(existing()).affectedKeys().hasOnly(['progress', 'progressPercent', 'status', 'completedAt', 'updatedAt'])
+          // Action 1: Operator progress update on dynamic points (auto-completes when 100%)
+          incoming().diff(existing()).affectedKeys().hasOnly(['points', 'progress', 'progressPercent', 'status', 'completedAt', 'updatedAt'])
           ||
           // Action 2: Operator report hold or resolve hold
           incoming().diff(existing()).affectedKeys().hasOnly(['isHold', 'holdReason', 'holdReportedBy', 'updatedAt'])
           ||
-          // Action 3: Kepala Divisi edit, transfer branch, or reopen SPK
+          // Action 3: Kepala Divisi edit, transfer branch, manage points, or reopen SPK
           incoming().diff(existing()).affectedKeys().hasOnly([
             'noSpk',
             'namaSpk',
@@ -238,6 +257,7 @@ service cloud.firestore {
             'dstStatus',
             'kodeBenang',
             'designImage',
+            'points',
             'activePoints',
             'progress',
             'progressPercent',

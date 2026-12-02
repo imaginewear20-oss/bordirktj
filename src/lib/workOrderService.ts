@@ -14,8 +14,9 @@ import {
   ActivityActionType,
   ActivityLog,
   BranchName,
-  EMBROIDERY_POINTS,
-  EmbroideryPoint,
+  EmbroideryPointInput,
+  EmbroideryPointTask,
+  EmbroideryTaskStatus,
   VALIDATION_LIMITS,
   WorkOrder,
   WorkOrderFormInput,
@@ -29,46 +30,219 @@ function generateSafeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomPart}`;
 }
 
+export function generatePointTaskId(): string {
+  return generateSafeId('pt');
+}
+
 function clampString(val: string, maxLen: number): string {
   return String(val ?? '').trim().slice(0, maxLen);
 }
 
-function sanitizeProgressMap(
-  activePoints: EmbroideryPoint[],
-  rawProgress: Partial<Record<EmbroideryPoint, number>>,
-  targetQty: number
-): Partial<Record<EmbroideryPoint, number>> {
-  const sanitized: Partial<Record<EmbroideryPoint, number>> = {};
-  for (const pt of activePoints) {
-    if (EMBROIDERY_POINTS.includes(pt)) {
-      const raw = Number(rawProgress[pt] ?? 0);
-      const safeInt = Number.isFinite(raw) ? Math.round(raw) : 0;
-      sanitized[pt] = Math.max(0, Math.min(targetQty, safeInt));
+function clampTargetQty(val: unknown, fallback = 1): number {
+  const num = Math.round(Number(val));
+  if (!Number.isFinite(num) || num < VALIDATION_LIMITS.targetQtyMin) {
+    return Math.max(
+      VALIDATION_LIMITS.targetQtyMin,
+      Math.min(VALIDATION_LIMITS.targetQtyMax, Math.round(fallback) || 1)
+    );
+  }
+  return Math.min(VALIDATION_LIMITS.targetQtyMax, num);
+}
+
+function makeLegacyPointId(name: string, index: number): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return `legacy_${slug || `pt_${index}`}`;
+}
+
+export function normalizePointNameKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function computeTaskStatus(doneQty: number, targetQty: number): EmbroideryTaskStatus {
+  if (targetQty > 0 && doneQty >= targetQty) return 'completed';
+  if (doneQty > 0) return 'in_progress';
+  return 'pending';
+}
+
+/**
+ * Backward-compatibility helper:
+ * Reads dynamic `points` array when present on Firestore docs, or converts legacy
+ * `activePoints` + `progress` fields into EmbroideryPointTask[] on the fly without
+ * deleting or mutating old Firestore data.
+ */
+export function normalizeWorkOrderPoints(
+  rawData: Record<string, unknown>,
+  fallbackTargetQty: number
+): EmbroideryPointTask[] {
+  const safeSpkTarget = clampTargetQty(fallbackTargetQty, 1);
+
+  if (Array.isArray(rawData.points) && rawData.points.length > 0) {
+    const normalized: EmbroideryPointTask[] = [];
+    const seenIds = new Set<string>();
+
+    rawData.points.forEach((item, idx) => {
+      if (!item || typeof item !== 'object') return;
+      const obj = item as Record<string, unknown>;
+      const name = clampString(String(obj.name ?? ''), VALIDATION_LIMITS.pointNameMax);
+      if (!name) return;
+
+      const rawId = typeof obj.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(obj.id)
+        ? obj.id.slice(0, 128)
+        : makeLegacyPointId(name, idx);
+      const id = seenIds.has(rawId) ? `${rawId}_${idx}` : rawId;
+      seenIds.add(id);
+
+      const targetQty = clampTargetQty(obj.targetQty, safeSpkTarget);
+      const rawDone = Math.round(Number(obj.doneQty ?? 0));
+      const doneQty = Number.isFinite(rawDone) ? Math.max(0, Math.min(targetQty, rawDone)) : 0;
+
+      normalized.push({
+        id,
+        name,
+        targetQty,
+        doneQty,
+        status: computeTaskStatus(doneQty, targetQty),
+      });
+    });
+
+    if (normalized.length > 0) {
+      return normalized;
     }
   }
+
+  // Fallback for legacy SPK documents storing activePoints[] + progress{}
+  const legacyActivePoints = Array.isArray(rawData.activePoints)
+    ? (rawData.activePoints as unknown[]).filter((pt): pt is string => typeof pt === 'string' && pt.trim().length > 0)
+    : [];
+  const legacyProgress =
+    rawData.progress && typeof rawData.progress === 'object'
+      ? (rawData.progress as Record<string, unknown>)
+      : {};
+
+  const seenNames = new Set<string>();
+  const converted: EmbroideryPointTask[] = [];
+
+  legacyActivePoints.forEach((rawName, idx) => {
+    const name = clampString(rawName, VALIDATION_LIMITS.pointNameMax);
+    const key = normalizePointNameKey(name);
+    if (!name || seenNames.has(key)) return;
+    seenNames.add(key);
+
+    const rawDone = Math.round(Number(legacyProgress[rawName] ?? legacyProgress[name] ?? 0));
+    const doneQty = Number.isFinite(rawDone) ? Math.max(0, Math.min(safeSpkTarget, rawDone)) : 0;
+
+    converted.push({
+      id: makeLegacyPointId(name, idx),
+      name,
+      targetQty: safeSpkTarget,
+      doneQty,
+      status: computeTaskStatus(doneQty, safeSpkTarget),
+    });
+  });
+
+  return converted;
+}
+
+export function validateAndSanitizePointInputs(
+  rawPoints: EmbroideryPointInput[],
+  fallbackTargetQty: number,
+  existingPoints?: EmbroideryPointTask[]
+): EmbroideryPointTask[] {
+  if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+    throw new Error('Tambahkan minimal satu titik bordir.');
+  }
+  if (rawPoints.length > VALIDATION_LIMITS.maxPointsPerSpk) {
+    throw new Error(`Maksimal ${VALIDATION_LIMITS.maxPointsPerSpk} titik bordir per SPK.`);
+  }
+
+  const existingById = new Map<string, EmbroideryPointTask>();
+  if (existingPoints) {
+    for (const pt of existingPoints) {
+      existingById.set(pt.id, pt);
+    }
+  }
+
+  const seenNameKeys = new Set<string>();
+  const seenIds = new Set<string>();
+  const sanitized: EmbroideryPointTask[] = [];
+
+  for (const item of rawPoints) {
+    const name = clampString(item.name, VALIDATION_LIMITS.pointNameMax);
+    if (!name) {
+      throw new Error('Nama titik bordir tidak boleh kosong.');
+    }
+
+    const nameKey = normalizePointNameKey(name);
+    if (seenNameKeys.has(nameKey)) {
+      throw new Error(`Nama titik bordir "${name}" duplikat. Gunakan nama titik yang berbeda.`);
+    }
+    seenNameKeys.add(nameKey);
+
+    const parsedTarget = Math.round(Number(item.targetQty));
+    if (
+      !Number.isFinite(parsedTarget) ||
+      parsedTarget < VALIDATION_LIMITS.targetQtyMin ||
+      parsedTarget > VALIDATION_LIMITS.targetQtyMax
+    ) {
+      throw new Error(`Target qty untuk titik "${name}" minimal 1 pcs.`);
+    }
+
+    const safeTarget = clampTargetQty(parsedTarget, fallbackTargetQty);
+    const candidateId =
+      typeof item.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(item.id) && !seenIds.has(item.id)
+        ? item.id.slice(0, 128)
+        : generatePointTaskId();
+    seenIds.add(candidateId);
+
+    const prevTask = existingById.get(candidateId);
+    const rawDone = prevTask ? prevTask.doneQty : Math.round(Number(item.doneQty ?? 0));
+    const safeDone = Number.isFinite(rawDone) ? Math.max(0, Math.min(safeTarget, rawDone)) : 0;
+
+    sanitized.push({
+      id: candidateId,
+      name,
+      targetQty: safeTarget,
+      doneQty: safeDone,
+      status: computeTaskStatus(safeDone, safeTarget),
+    });
+  }
+
   return sanitized;
 }
 
-export function calculateProgressPercent(
-  activePoints: EmbroideryPoint[],
-  progress: Partial<Record<EmbroideryPoint, number>>,
-  targetQty: number
-): number {
-  if (!activePoints.length || targetQty <= 0) return 0;
+export function areAllPointsCompleted(points: EmbroideryPointTask[]): boolean {
+  return points.length > 0 && points.every((pt) => pt.targetQty > 0 && pt.doneQty >= pt.targetQty);
+}
+
+export function calculateProgressPercent(points: EmbroideryPointTask[]): number {
+  if (!points.length) return 0;
+
   let totalDone = 0;
-  for (const pt of activePoints) {
-    const val = Math.min(targetQty, Math.max(0, Math.round(Number(progress[pt] ?? 0))));
-    totalDone += val;
+  let totalTarget = 0;
+
+  for (const pt of points) {
+    const target = Math.max(1, Math.round(Number(pt.targetQty) || 1));
+    const done = Math.min(target, Math.max(0, Math.round(Number(pt.doneQty) || 0)));
+    totalDone += done;
+    totalTarget += target;
   }
-  const totalTarget = activePoints.length * targetQty;
-  const pct = (totalDone / totalTarget) * 100;
-  if (activePoints.every((pt) => (progress[pt] ?? 0) >= targetQty)) {
+
+  if (totalTarget <= 0) return 0;
+  if (areAllPointsCompleted(points)) {
     return 100;
   }
+
+  const pct = (totalDone / totalTarget) * 100;
   return Math.min(99, Math.max(0, Math.round(pct)));
 }
 
-export function calculateRemainingPcs(order: Pick<WorkOrder, 'targetQty' | 'progressPercent' | 'status'>): number {
+export function calculateRemainingPcs(
+  order: Pick<WorkOrder, 'targetQty' | 'progressPercent' | 'status'>
+): number {
   if (order.status === 'completed' || order.progressPercent >= 100) return 0;
   const completedEquiv = Math.floor((order.targetQty * order.progressPercent) / 100);
   return Math.max(0, order.targetQty - completedEquiv);
@@ -147,12 +321,17 @@ export function subscribeWorkOrders(
     (snapshot) => {
       const items: WorkOrder[] = snapshot.docs.map((docSnap) => {
         const d = docSnap.data();
+        const targetQty = clampTargetQty(d.targetQty, 1);
+        const points = normalizeWorkOrderPoints(d, targetQty);
+        const computedPercent =
+          points.length > 0 ? calculateProgressPercent(points) : Number(d.progressPercent ?? 0);
+
         return {
           id: docSnap.id,
           noSpk: String(d.noSpk ?? ''),
           namaSpk: String(d.namaSpk ?? ''),
           branch: d.branch as BranchName,
-          targetQty: Number(d.targetQty ?? 1),
+          targetQty,
           jenisBordir: String(d.jenisBordir ?? ''),
           jarakBordir: String(d.jarakBordir ?? ''),
           deadline: String(d.deadline ?? ''),
@@ -160,9 +339,14 @@ export function subscribeWorkOrders(
           dstStatus: d.dstStatus === 'Ready' ? 'Ready' : 'Belum Ready',
           kodeBenang: String(d.kodeBenang ?? ''),
           designImage: String(d.designImage ?? ''),
-          activePoints: Array.isArray(d.activePoints) ? (d.activePoints as EmbroideryPoint[]) : [],
-          progress: (d.progress ?? {}) as Partial<Record<EmbroideryPoint, number>>,
-          progressPercent: Number(d.progressPercent ?? 0),
+          points,
+          activePoints: Array.isArray(d.activePoints) ? (d.activePoints as string[]) : undefined,
+          progress:
+            d.progress && typeof d.progress === 'object'
+              ? (d.progress as Record<string, number>)
+              : undefined,
+          progressPercent:
+            typeof d.progressPercent === 'number' ? d.progressPercent : computedPercent,
           status: d.status === 'completed' ? 'completed' : 'active',
           isHold: Boolean(d.isHold),
           holdReason: String(d.holdReason ?? ''),
@@ -171,7 +355,8 @@ export function subscribeWorkOrders(
           createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
           updatedAt: d.updatedAt instanceof Timestamp ? d.updatedAt : null,
           completedAt: d.completedAt instanceof Timestamp ? d.completedAt : null,
-          embroideryFileCount: typeof d.embroideryFileCount === 'number' ? d.embroideryFileCount : 0,
+          embroideryFileCount:
+            typeof d.embroideryFileCount === 'number' ? d.embroideryFileCount : 0,
         };
       });
       onData(items);
@@ -235,17 +420,9 @@ export async function createWorkOrder(
   const logId = generateSafeId('log');
   const spkPath = `${WORK_ORDERS_COLLECTION}/${spkId}`;
 
-  const targetQty = Math.max(
-    VALIDATION_LIMITS.targetQtyMin,
-    Math.min(VALIDATION_LIMITS.targetQtyMax, Math.round(Number(input.targetQty) || 1))
-  );
+  const targetQty = clampTargetQty(input.targetQty, 1);
+  const points = validateAndSanitizePointInputs(input.points, targetQty);
 
-  const validPoints = input.activePoints.filter((pt) => EMBROIDERY_POINTS.includes(pt));
-  if (validPoints.length === 0) {
-    throw new Error('Pilih minimal satu titik bordir aktif.');
-  }
-
-  const initialProgress = sanitizeProgressMap(validPoints, {}, targetQty);
   const noSpk = clampString(input.noSpk, VALIDATION_LIMITS.noSpkMax);
   const namaSpk = clampString(input.namaSpk, VALIDATION_LIMITS.namaSpkMax);
   const jenisBordir = clampString(input.jenisBordir, VALIDATION_LIMITS.jenisBordirMax);
@@ -273,8 +450,7 @@ export async function createWorkOrder(
     dstStatus: input.dstStatus,
     kodeBenang: clampString(input.kodeBenang, VALIDATION_LIMITS.kodeBenangMax),
     designImage: String(input.designImage ?? '').trim().slice(0, VALIDATION_LIMITS.designImageMax),
-    activePoints: validPoints,
-    progress: initialProgress,
+    points,
     progressPercent: 0,
     status: 'active',
     isHold: false,
@@ -291,7 +467,7 @@ export async function createWorkOrder(
     actorRole,
     actionType: 'created',
     message: clampString(
-      `SPK ${noSpk} dibuat untuk ${input.branch} (${targetQty} pcs, ${validPoints.length} titik bordir).`,
+      `SPK ${noSpk} dibuat untuk ${input.branch} (${targetQty} pcs · ${points.length} titik: ${points.map((p) => p.name).join(', ')}).`,
       VALIDATION_LIMITS.messageMax
     ),
     createdAt: serverTimestamp(),
@@ -311,39 +487,54 @@ export async function updateWorkOrder(
   actorRole: 'Kepala Divisi' | BranchName
 ): Promise<void> {
   const spkPath = `${WORK_ORDERS_COLLECTION}/${existingOrder.id}`;
-  const targetQty = Math.max(
-    VALIDATION_LIMITS.targetQtyMin,
-    Math.min(VALIDATION_LIMITS.targetQtyMax, Math.round(Number(input.targetQty) || 1))
+  const targetQty = clampTargetQty(input.targetQty, 1);
+
+  const nextPoints = validateAndSanitizePointInputs(
+    input.points,
+    targetQty,
+    existingOrder.points
   );
 
-  const validPoints = input.activePoints.filter((pt) => EMBROIDERY_POINTS.includes(pt));
-  if (validPoints.length === 0) {
-    throw new Error('Pilih minimal satu titik bordir aktif.');
-  }
-
-  const nextProgress = sanitizeProgressMap(validPoints, existingOrder.progress, targetQty);
-  const progressPercent = calculateProgressPercent(validPoints, nextProgress, targetQty);
-  const isNowCompleted = validPoints.every((pt) => (nextProgress[pt] ?? 0) >= targetQty);
+  const progressPercent = calculateProgressPercent(nextPoints);
+  const isNowCompleted = areAllPointsCompleted(nextPoints);
   const nextStatus = isNowCompleted ? 'completed' : 'active';
 
   const branchChanged = existingOrder.branch !== input.branch;
   const reopened = existingOrder.status === 'completed' && nextStatus === 'active';
 
-  const pointsChanged =
-    existingOrder.activePoints.length !== validPoints.length ||
-    existingOrder.activePoints.some((pt) => !validPoints.includes(pt));
+  const prevById = new Map(existingOrder.points.map((p) => [p.id, p]));
+  const nextById = new Map(nextPoints.map((p) => [p.id, p]));
+
+  const addedNames = nextPoints.filter((p) => !prevById.has(p.id)).map((p) => p.name);
+  const removedNames = existingOrder.points.filter((p) => !nextById.has(p.id)).map((p) => p.name);
+  const renamedPairs = nextPoints
+    .filter((p) => {
+      const prev = prevById.get(p.id);
+      return prev && prev.name !== p.name;
+    })
+    .map((p) => `${prevById.get(p.id)!.name} → ${p.name}`);
+  const targetChangedPoints = nextPoints
+    .filter((p) => {
+      const prev = prevById.get(p.id);
+      return prev && prev.targetQty !== p.targetQty;
+    })
+    .map((p) => `${p.name} (${p.targetQty} pcs)`);
 
   const changes: string[] = [];
   if (branchChanged) changes.push(`Cabang dipindah: ${existingOrder.branch} → ${input.branch}`);
   if (existingOrder.targetQty !== targetQty)
-    changes.push(`Target Qty: ${existingOrder.targetQty} → ${targetQty} pcs`);
+    changes.push(`Target Qty SPK: ${existingOrder.targetQty} → ${targetQty} pcs`);
   if (existingOrder.deadline !== input.deadline)
     changes.push(`Deadline: ${existingOrder.deadline} → ${input.deadline}`);
   if (existingOrder.priority !== input.priority)
     changes.push(`Prioritas: ${existingOrder.priority} → ${input.priority}`);
   if (existingOrder.dstStatus !== input.dstStatus)
     changes.push(`File DST: ${existingOrder.dstStatus} → ${input.dstStatus}`);
-  if (pointsChanged) changes.push(`Titik bordir aktif: ${validPoints.join(', ')}`);
+  if (addedNames.length > 0) changes.push(`Titik ditambah: ${addedNames.join(', ')}`);
+  if (removedNames.length > 0) changes.push(`Titik dihapus: ${removedNames.join(', ')}`);
+  if (renamedPairs.length > 0) changes.push(`Titik diganti nama: ${renamedPairs.join(', ')}`);
+  if (targetChangedPoints.length > 0)
+    changes.push(`Target titik diubah: ${targetChangedPoints.join(', ')}`);
   if (reopened) changes.push('SPK dibuka kembali menjadi Aktif');
 
   const logAction: ActivityActionType = branchChanged
@@ -361,6 +552,8 @@ export async function updateWorkOrder(
   const spkRef = doc(db, WORK_ORDERS_COLLECTION, existingOrder.id);
   const logRef = doc(db, WORK_ORDERS_COLLECTION, existingOrder.id, 'logs', generateSafeId('log'));
 
+  // Note: legacy activePoints/progress fields (if present on old docs) are intentionally
+  // preserved untouched in Firestore to ensure zero data loss.
   batch.update(spkRef, {
     noSpk: clampString(input.noSpk, VALIDATION_LIMITS.noSpkMax),
     namaSpk: clampString(input.namaSpk, VALIDATION_LIMITS.namaSpkMax),
@@ -373,13 +566,10 @@ export async function updateWorkOrder(
     dstStatus: input.dstStatus,
     kodeBenang: clampString(input.kodeBenang, VALIDATION_LIMITS.kodeBenangMax),
     designImage: String(input.designImage ?? '').trim().slice(0, VALIDATION_LIMITS.designImageMax),
-    activePoints: validPoints,
-    progress: nextProgress,
+    points: nextPoints,
     progressPercent,
     status: nextStatus,
-    completedAt: isNowCompleted
-      ? existingOrder.completedAt ?? serverTimestamp()
-      : null,
+    completedAt: isNowCompleted ? existingOrder.completedAt ?? serverTimestamp() : null,
     updatedAt: serverTimestamp(),
   });
 
@@ -400,33 +590,61 @@ export async function updateWorkOrder(
 
 export async function updatePointProgress(
   order: WorkOrder,
-  point: EmbroideryPoint,
+  pointId: string,
   nextCountRaw: number,
   actorRole: 'Kepala Divisi' | BranchName
-): Promise<{ completedNow: boolean; nextPercent: number }> {
+): Promise<{
+  completedNow: boolean;
+  nextPercent: number;
+  pointName: string;
+  pointTargetQty: number;
+  nextCount: number;
+}> {
   const spkPath = `${WORK_ORDERS_COLLECTION}/${order.id}`;
-  const prevCount = Math.round(Number(order.progress[point] ?? 0));
-  const nextCount = Math.max(0, Math.min(order.targetQty, Math.round(Number(nextCountRaw) || 0)));
-
-  if (prevCount === nextCount) {
-    return { completedNow: false, nextPercent: order.progressPercent };
+  const targetTask = order.points.find((pt) => pt.id === pointId);
+  if (!targetTask) {
+    throw new Error('Task titik bordir tidak ditemukan pada SPK ini.');
   }
 
-  const nextProgress = sanitizeProgressMap(
-    order.activePoints,
-    { ...order.progress, [point]: nextCount },
-    order.targetQty
+  const prevCount = Math.round(Number(targetTask.doneQty ?? 0));
+  const nextCount = Math.max(
+    0,
+    Math.min(targetTask.targetQty, Math.round(Number(nextCountRaw) || 0))
   );
 
-  const nextPercent = calculateProgressPercent(order.activePoints, nextProgress, order.targetQty);
-  const allPointsDone = order.activePoints.every((pt) => (nextProgress[pt] ?? 0) >= order.targetQty);
+  if (prevCount === nextCount) {
+    return {
+      completedNow: false,
+      nextPercent: order.progressPercent,
+      pointName: targetTask.name,
+      pointTargetQty: targetTask.targetQty,
+      nextCount,
+    };
+  }
+
+  const nextPoints: EmbroideryPointTask[] = order.points.map((pt) => {
+    if (pt.id !== pointId) {
+      return {
+        ...pt,
+        status: computeTaskStatus(pt.doneQty, pt.targetQty),
+      };
+    }
+    return {
+      ...pt,
+      doneQty: nextCount,
+      status: computeTaskStatus(nextCount, pt.targetQty),
+    };
+  });
+
+  const nextPercent = calculateProgressPercent(nextPoints);
+  const allPointsDone = areAllPointsCompleted(nextPoints);
   const completedNow = order.status !== 'completed' && allPointsDone;
 
   const batch = writeBatch(db);
   const spkRef = doc(db, WORK_ORDERS_COLLECTION, order.id);
 
   batch.update(spkRef, {
-    progress: nextProgress,
+    points: nextPoints,
     progressPercent: nextPercent,
     status: allPointsDone ? 'completed' : 'active',
     completedAt: allPointsDone ? serverTimestamp() : null,
@@ -440,10 +658,10 @@ export async function updatePointProgress(
     'logs',
     generateSafeId('log_prog')
   );
-  const isFullPoint = nextCount === order.targetQty;
+  const isFullPoint = nextCount === targetTask.targetQty;
   const progressMsg = isFullPoint
-    ? `Titik ${point} selesai penuh (${nextCount}/${order.targetQty} pcs) — Total ${nextPercent}%.`
-    : `Titik ${point} diupdate: ${prevCount} → ${nextCount} / ${order.targetQty} pcs (${nextPercent}%).`;
+    ? `Titik ${targetTask.name} selesai penuh (${nextCount}/${targetTask.targetQty} pcs) — Total ${nextPercent}%.`
+    : `Titik ${targetTask.name} diupdate: ${prevCount} → ${nextCount} / ${targetTask.targetQty} pcs (${nextPercent}%).`;
 
   batch.set(progressLogRef, {
     spkId: order.id,
@@ -475,7 +693,13 @@ export async function updatePointProgress(
 
   try {
     await batch.commit();
-    return { completedNow, nextPercent };
+    return {
+      completedNow,
+      nextPercent,
+      pointName: targetTask.name,
+      pointTargetQty: targetTask.targetQty,
+      nextCount,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, spkPath);
   }
@@ -585,84 +809,94 @@ export async function seedSampleWorkOrders(): Promise<void> {
     return d.toISOString().slice(0, 10);
   };
 
+  const makeTask = (name: string, targetQty: number, doneQty: number): EmbroideryPointTask => ({
+    id: generatePointTaskId(),
+    name,
+    targetQty,
+    doneQty,
+    status: computeTaskStatus(doneQty, targetQty),
+  });
+
   const samples: Array<{
-    input: WorkOrderFormInput;
-    progress: Partial<Record<EmbroideryPoint, number>>;
+    noSpk: string;
+    namaSpk: string;
+    branch: BranchName;
+    targetQty: number;
+    jenisBordir: string;
+    jarakBordir: string;
+    deadline: string;
+    priority: 'Normal' | 'Urgent';
+    dstStatus: 'Ready' | 'Belum Ready';
+    kodeBenang: string;
+    designImage: string;
+    points: EmbroideryPointTask[];
     isHold?: boolean;
     holdReason?: string;
     holdReportedBy?: string;
     completed?: boolean;
   }> = [
     {
-      input: {
-        noSpk: 'SPK-2611-001',
-        namaSpk: 'Kemeja PDH Koperasi Nusantara',
-        branch: 'Bordir KTJ',
-        targetQty: 120,
-        jenisBordir: 'Bordir Komputer Standar',
-        jarakBordir: 'Dada kiri 2cm atas saku, lengan kanan 6cm dari jahitan bahu',
-        deadline: addDays(1),
-        priority: 'Urgent',
-        dstStatus: 'Ready',
-        kodeBenang: 'Navy #402, Emas #118, Putih #001',
-        designImage: '',
-        activePoints: ['Dada Kiri', 'Dada Kanan', 'Lengan Kanan'],
-      },
-      progress: { 'Dada Kiri': 95, 'Dada Kanan': 80, 'Lengan Kanan': 40 },
+      noSpk: 'SPK-2611-001',
+      namaSpk: 'Kemeja PDH Koperasi Nusantara',
+      branch: 'Bordir KTJ',
+      targetQty: 120,
+      jenisBordir: 'Bordir Komputer Standar',
+      jarakBordir: 'Dada kiri 2cm atas saku, ban lengan kanan 6cm dari bahu',
+      deadline: addDays(1),
+      priority: 'Urgent',
+      dstStatus: 'Ready',
+      kodeBenang: 'Navy #402, Emas #118, Putih #001',
+      designImage: '',
+      points: [
+        makeTask('Dada Kiri', 120, 95),
+        makeTask('Saku', 120, 80),
+        makeTask('Ban Lengan Kanan', 120, 40),
+      ],
     },
     {
-      input: {
-        noSpk: 'SPK-2611-002',
-        namaSpk: 'Jaket Crew Event Jogja Run',
-        branch: 'Bordir Sakura',
-        targetQty: 80,
-        jenisBordir: 'Bordir Timbul 3D + Punggung Besar',
-        jarakBordir: 'Dada kiri 18cm dari bahu, badan belakang 10cm bawah kerah',
-        deadline: addDays(2),
-        priority: 'Urgent',
-        dstStatus: 'Ready',
-        kodeBenang: 'Merah Maroon #214, Abu Silver #508, Putih #001',
-        designImage: '',
-        activePoints: ['Dada Kiri', 'Badan Belakang'],
-      },
-      progress: { 'Dada Kiri': 50, 'Badan Belakang': 20 },
+      noSpk: 'SPK-2611-002',
+      namaSpk: 'Jaket Crew Event Jogja Run',
+      branch: 'Bordir Sakura',
+      targetQty: 80,
+      jenisBordir: 'Bordir Timbul 3D + Punggung Besar',
+      jarakBordir: 'Dada kiri 18cm dari bahu, punggung 10cm bawah kerah',
+      deadline: addDays(2),
+      priority: 'Urgent',
+      dstStatus: 'Ready',
+      kodeBenang: 'Merah Maroon #214, Abu Silver #508, Putih #001',
+      designImage: '',
+      points: [makeTask('Dada Kiri', 80, 50), makeTask('Punggung', 80, 20)],
       isHold: true,
       holdReason: 'Benang habis (Merah Maroon #214 sedang dipesan)',
       holdReportedBy: 'Bordir Sakura',
     },
     {
-      input: {
-        noSpk: 'SPK-2611-003',
-        namaSpk: 'Polo Shirt Karyawan Klinik Sehat',
-        branch: 'Bordir Candi Abang',
-        targetQty: 150,
-        jenisBordir: 'Bordir Logo Halus (Benang Rayon)',
-        jarakBordir: 'Dada kiri sejajar kancing ke-2, lengan kiri 3cm atas rib',
-        deadline: addDays(5),
-        priority: 'Normal',
-        dstStatus: 'Belum Ready',
-        kodeBenang: 'Tosca #612, Navy #402',
-        designImage: '',
-        activePoints: ['Dada Kiri', 'Lengan Kiri'],
-      },
-      progress: { 'Dada Kiri': 30, 'Lengan Kiri': 0 },
+      noSpk: 'SPK-2611-003',
+      namaSpk: 'Polo Shirt Karyawan Klinik Sehat',
+      branch: 'Bordir Candi Abang',
+      targetQty: 150,
+      jenisBordir: 'Bordir Logo Halus (Benang Rayon)',
+      jarakBordir: 'Dada kiri sejajar kancing ke-2, ban lengan kiri 3cm atas rib',
+      deadline: addDays(5),
+      priority: 'Normal',
+      dstStatus: 'Belum Ready',
+      kodeBenang: 'Tosca #612, Navy #402',
+      designImage: '',
+      points: [makeTask('Dada Kiri', 150, 30), makeTask('Ban Lengan Kiri', 150, 0)],
     },
     {
-      input: {
-        noSpk: 'SPK-2611-004',
-        namaSpk: 'Rompi Lapangan Proyek Infrastruktur',
-        branch: 'Bordir KTJ',
-        targetQty: 60,
-        jenisBordir: 'Bordir Tebal Canvas',
-        jarakBordir: 'Dada kiri & badan belakang tengah simetris',
-        deadline: addDays(-1),
-        priority: 'Normal',
-        dstStatus: 'Ready',
-        kodeBenang: 'Kuning Stabilo #109, Hitam #900',
-        designImage: '',
-        activePoints: ['Dada Kiri', 'Badan Belakang'],
-      },
-      progress: { 'Dada Kiri': 60, 'Badan Belakang': 60 },
+      noSpk: 'SPK-2611-004',
+      namaSpk: 'Rompi Lapangan Proyek Infrastruktur',
+      branch: 'Bordir KTJ',
+      targetQty: 60,
+      jenisBordir: 'Bordir Tebal Canvas',
+      jarakBordir: 'Dada kiri & punggung tengah simetris',
+      deadline: addDays(-1),
+      priority: 'Normal',
+      dstStatus: 'Ready',
+      kodeBenang: 'Kuning Stabilo #109, Hitam #900',
+      designImage: '',
+      points: [makeTask('Dada Kiri', 60, 60), makeTask('Punggung', 60, 60)],
       completed: true,
     },
   ];
@@ -672,29 +906,24 @@ export async function seedSampleWorkOrders(): Promise<void> {
   for (const sample of samples) {
     const spkId = generateSafeId('spk_seed');
     const logId = generateSafeId('log_seed');
-    const pct = calculateProgressPercent(
-      sample.input.activePoints,
-      sample.progress,
-      sample.input.targetQty
-    );
+    const pct = calculateProgressPercent(sample.points);
 
     const spkRef = doc(db, WORK_ORDERS_COLLECTION, spkId);
     const logRef = doc(db, WORK_ORDERS_COLLECTION, spkId, 'logs', logId);
 
     batch.set(spkRef, {
-      noSpk: sample.input.noSpk,
-      namaSpk: sample.input.namaSpk,
-      branch: sample.input.branch,
-      targetQty: sample.input.targetQty,
-      jenisBordir: sample.input.jenisBordir,
-      jarakBordir: sample.input.jarakBordir,
-      deadline: sample.input.deadline,
-      priority: sample.input.priority,
-      dstStatus: sample.input.dstStatus,
-      kodeBenang: sample.input.kodeBenang,
-      designImage: sample.input.designImage,
-      activePoints: sample.input.activePoints,
-      progress: sample.progress,
+      noSpk: sample.noSpk,
+      namaSpk: sample.namaSpk,
+      branch: sample.branch,
+      targetQty: sample.targetQty,
+      jenisBordir: sample.jenisBordir,
+      jarakBordir: sample.jarakBordir,
+      deadline: sample.deadline,
+      priority: sample.priority,
+      dstStatus: sample.dstStatus,
+      kodeBenang: sample.kodeBenang,
+      designImage: sample.designImage,
+      points: sample.points,
       progressPercent: sample.completed ? 100 : pct,
       status: sample.completed ? 'completed' : 'active',
       isHold: Boolean(sample.isHold),
@@ -711,8 +940,8 @@ export async function seedSampleWorkOrders(): Promise<void> {
       actorRole: 'Kepala Divisi',
       actionType: sample.completed ? 'completed' : 'created',
       message: sample.completed
-        ? `SPK ${sample.input.noSpk} selesai 100% dan tersimpan di Arsip.`
-        : `SPK ${sample.input.noSpk} dibuat untuk ${sample.input.branch} (${sample.input.targetQty} pcs).`,
+        ? `SPK ${sample.noSpk} selesai 100% dan tersimpan di Arsip.`
+        : `SPK ${sample.noSpk} dibuat untuk ${sample.branch} (${sample.targetQty} pcs).`,
       createdAt: serverTimestamp(),
     });
   }

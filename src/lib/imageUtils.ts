@@ -1,4 +1,4 @@
-import { VALIDATION_LIMITS, WorkOrder } from '../types/embroidery';
+import { TASK_STATUS_STYLES, VALIDATION_LIMITS, WorkOrder } from '../types/embroidery';
 import { calculateRemainingPcs } from './workOrderService';
 
 /**
@@ -109,8 +109,11 @@ export function exportWorkOrdersToCsv(orders: WorkOrder[], scopeLabel: string): 
   ];
 
   const rows = orders.map((order) => {
-    const pointDetails = order.activePoints
-      .map((pt) => `${pt}: ${order.progress[pt] ?? 0}/${order.targetQty}`)
+    const pointDetails = order.points
+      .map((pt) => {
+        const statusLabel = TASK_STATUS_STYLES[pt.status]?.label ?? pt.status;
+        return `${pt.name}: ${pt.doneQty}/${pt.targetQty} (${statusLabel})`;
+      })
       .join(' | ');
 
     return [

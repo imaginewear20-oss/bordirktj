@@ -8,24 +8,22 @@ export const ALL_BRANCHES: BranchName[] = [
   'Bordir Candi Abang',
 ];
 
-export type EmbroideryPoint =
-  | 'Dada Kiri'
-  | 'Dada Kanan'
-  | 'Lengan Kiri'
-  | 'Lengan Kanan'
-  | 'Badan Depan'
-  | 'Badan Belakang'
-  | 'Saku';
+export type EmbroideryTaskStatus = 'pending' | 'in_progress' | 'completed';
 
-export const EMBROIDERY_POINTS: EmbroideryPoint[] = [
-  'Dada Kiri',
-  'Dada Kanan',
-  'Lengan Kiri',
-  'Lengan Kanan',
-  'Badan Depan',
-  'Badan Belakang',
-  'Saku',
-];
+export interface EmbroideryPointTask {
+  id: string;
+  name: string;
+  targetQty: number;
+  doneQty: number;
+  status: EmbroideryTaskStatus;
+}
+
+export interface EmbroideryPointInput {
+  id: string;
+  name: string;
+  targetQty: number;
+  doneQty?: number;
+}
 
 export type PriorityLevel = 'Normal' | 'Urgent';
 export type DstStatus = 'Ready' | 'Belum Ready';
@@ -96,8 +94,10 @@ export interface WorkOrder {
   dstStatus: DstStatus;
   kodeBenang: string;
   designImage: string;
-  activePoints: EmbroideryPoint[];
-  progress: Partial<Record<EmbroideryPoint, number>>;
+  points: EmbroideryPointTask[];
+  /** Legacy fields kept optional for backward-compatible reading of older Firestore docs */
+  activePoints?: string[];
+  progress?: Record<string, number>;
   progressPercent: number;
   status: SpkStatus;
   isHold: boolean;
@@ -122,7 +122,7 @@ export interface WorkOrderFormInput {
   dstStatus: DstStatus;
   kodeBenang: string;
   designImage: string;
-  activePoints: EmbroideryPoint[];
+  points: EmbroideryPointInput[];
 }
 
 export interface ActivityLog {
@@ -179,6 +179,24 @@ export const BRANCH_STYLES: Record<
   },
 };
 
+export const TASK_STATUS_STYLES: Record<
+  EmbroideryTaskStatus,
+  { label: string; badge: string }
+> = {
+  pending: {
+    label: 'Belum Mulai',
+    badge: 'bg-slate-100 text-slate-600',
+  },
+  in_progress: {
+    label: 'Dikerjakan',
+    badge: 'bg-sky-100 text-sky-800',
+  },
+  completed: {
+    label: 'Selesai',
+    badge: 'bg-emerald-100 text-emerald-800',
+  },
+};
+
 // Synchronized verbatim with firebase-blueprint.json constraints
 export const VALIDATION_LIMITS = {
   noSpkMax: 50,
@@ -189,6 +207,8 @@ export const VALIDATION_LIMITS = {
   designImageMax: 350000,
   holdReasonMax: 250,
   messageMax: 300,
+  pointNameMax: 80,
+  maxPointsPerSpk: 30,
   targetQtyMin: 1,
   targetQtyMax: 1000000,
   deadlinePattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,

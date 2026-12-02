@@ -138,6 +138,7 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
           order.jenisBordir,
           order.kodeBenang,
           order.jarakBordir,
+          ...order.points.map((pt) => pt.name),
         ]
           .join(' ')
           .toLowerCase();
@@ -665,9 +666,12 @@ const DesignerSpkCard: React.FC<DesignerSpkCardProps> = ({
               </span>
             </div>
           )}
-          {order.activePoints.length > 0 && (
+          {order.points.length > 0 && (
             <div className="sm:col-span-2 text-slate-500">
-              Titik aktif: <span className="font-medium text-slate-700">{order.activePoints.join(', ')}</span>
+              Titik bordir:{' '}
+              <span className="font-medium text-slate-700">
+                {order.points.map((pt) => `${pt.name} (${pt.doneQty}/${pt.targetQty})`).join(', ')}
+              </span>
             </div>
           )}
         </div>
