@@ -125,11 +125,11 @@
         },
         "embroideryFileCount": {
           "type": "number",
-          "description": "Jumlah file bordir yang diunggah Desainer untuk SPK ini (opsional)"
+          "description": "Field legacy opsional dari dokumen SPK lama (dipertahankan untuk kompatibilitas mundur)"
         },
         "driveFolderUrl": {
           "type": "string",
-          "description": "Link folder Google Drive opsional yang dikelola Desainer Bordir (drive.google.com atau docs.google.com)",
+          "description": "Link folder Google Drive desain (wajib https:// dari drive.google.com atau docs.google.com, opsional)",
           "maxLength": 2000
         },
         "driveFolderUpdatedBy": {
@@ -201,81 +201,6 @@
         }
       },
       "required": ["spkId", "actorRole", "actionType", "message", "createdAt"]
-    },
-    "EmbroideryFile": {
-      "title": "EmbroideryFile",
-      "description": "Metadata file desain/mesin bordir berversi (termasuk struktur folder & subfolder) yang diunggah Desainer ke Firebase Storage.",
-      "type": "object",
-      "properties": {
-        "spkId": {
-          "type": "string",
-          "description": "ID dokumen SPK induk",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "maxLength": 128
-        },
-        "fileName": {
-          "type": "string",
-          "description": "Nama file asli yang diunggah",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "relativePath": {
-          "type": "string",
-          "description": "Path relatif file beserta subfolder di dalam folder unggahan (contoh: ModelA/dada-kiri.dst)",
-          "minLength": 1,
-          "maxLength": 400
-        },
-        "folderName": {
-          "type": "string",
-          "description": "Nama folder utama unggahan desain",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "fileSize": {
-          "type": "number",
-          "description": "Ukuran file dalam byte (maks 10 MB)"
-        },
-        "fileExt": {
-          "type": "string",
-          "description": "Ekstensi file (file eksekusi/skrip berbahaya seperti .exe, .bat, .js, .sh diblokir)",
-          "maxLength": 20
-        },
-        "contentType": {
-          "type": "string",
-          "description": "MIME type file yang diunggah",
-          "maxLength": 120
-        },
-        "downloadUrl": {
-          "type": "string",
-          "description": "URL unduhan Firebase Storage",
-          "maxLength": 2000
-        },
-        "storagePath": {
-          "type": "string",
-          "description": "Path objek di Firebase Storage (designs/{spkId}/{namaFolder}/{pathRelatif})",
-          "maxLength": 400
-        },
-        "version": {
-          "type": "number",
-          "description": "Nomor versi folder/file (1, 2, 3, ...)"
-        },
-        "uploadedBy": {
-          "type": "string",
-          "description": "Peran pengunggah (Desainer Bordir)",
-          "maxLength": 50
-        },
-        "uploadedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Waktu unggah server"
-        },
-        "notes": {
-          "type": "string",
-          "description": "Catatan versi opsional dari Desainer",
-          "maxLength": 250
-        }
-      },
-      "required": ["spkId", "fileName", "fileSize", "fileExt", "downloadUrl", "storagePath", "version", "uploadedBy", "uploadedAt", "notes"]
     }
   },
   "firestore": {
@@ -290,12 +215,6 @@
         "$ref": "#/entities/ActivityLog"
       },
       "description": "Subkoleksi riwayat aktivitas otomatis untuk setiap SPK."
-    },
-    "/workOrders/{spkId}/embroideryFiles/{fileId}": {
-      "schema": {
-        "$ref": "#/entities/EmbroideryFile"
-      },
-      "description": "Subkoleksi metadata file bordir berversi yang diunggah Desainer Bordir."
     }
   }
 }

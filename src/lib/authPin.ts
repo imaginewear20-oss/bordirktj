@@ -56,7 +56,7 @@ const ROLE_CONFIGS: RoleConfig[] = [
     isHead: false,
     isDesigner: true,
     pin: '4444',
-    subtitle: 'Unggah & kelola file bordir semua cabang',
+    subtitle: 'Kelola link Google Drive desain semua cabang',
   },
 ];
 

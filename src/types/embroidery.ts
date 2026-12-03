@@ -67,52 +67,6 @@ export type ActivityActionType =
   | 'file_deleted'
   | 'drive_link_updated';
 
-export interface EmbroideryFile {
-  id: string;
-  spkId: string;
-  fileName: string;
-  relativePath: string;
-  folderName: string;
-  fileSize: number;
-  fileExt: string;
-  contentType: string;
-  downloadUrl: string;
-  storagePath: string;
-  version: number;
-  uploadedBy: string;
-  uploadedAt: Timestamp | null;
-  notes: string;
-}
-
-export const DANGEROUS_FILE_EXTENSIONS = [
-  '.exe',
-  '.bat',
-  '.cmd',
-  '.com',
-  '.msi',
-  '.scr',
-  '.js',
-  '.mjs',
-  '.cjs',
-  '.sh',
-  '.bash',
-  '.ps1',
-  '.vbs',
-  '.jar',
-  '.dll',
-] as const;
-
-export const IGNORED_SYSTEM_FILE_NAMES = [
-  '.ds_store',
-  'thumbs.db',
-  'desktop.ini',
-  'icon\r',
-] as const;
-
-export const MAX_EMBROIDERY_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per file
-export const MAX_FILES_PER_FOLDER_UPLOAD = 200; // Max 200 files per batch
-export const FOLDER_UPLOAD_CONCURRENCY = 3; // 3 concurrent uploads
-
 export interface WorkOrder {
   id: string;
   noSpk: string;
@@ -130,6 +84,7 @@ export interface WorkOrder {
   /** Legacy fields kept optional for backward-compatible reading of older Firestore docs */
   activePoints?: string[];
   progress?: Record<string, number>;
+  embroideryFileCount?: number;
   progressPercent: number;
   status: SpkStatus;
   isHold: boolean;
@@ -139,7 +94,6 @@ export interface WorkOrder {
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
   completedAt?: Timestamp | null;
-  embroideryFileCount?: number;
   /** Optional Google Drive folder link managed by Desainer Bordir */
   driveFolderUrl?: string;
   driveFolderUpdatedBy?: string;

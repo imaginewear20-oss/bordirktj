@@ -20,6 +20,10 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -165,7 +169,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
         && (!('embroideryFileCount' in data) || (data.embroideryFileCount is int && data.embroideryFileCount >= 0 && data.embroideryFileCount <= 5000))
-        && (!('driveFolderUrl' in data) || (data.driveFolderUrl is string && data.driveFolderUrl.size() <= 2000 && (data.driveFolderUrl == '' || data.driveFolderUrl.matches('^https?://([a-zA-Z0-9-]+\\.)?(drive|docs)\\.google\\.com(/.*)?$'))))
+        && (!('driveFolderUrl' in data) || (data.driveFolderUrl is string && data.driveFolderUrl.size() <= 2000 && (data.driveFolderUrl == '' || data.driveFolderUrl.matches('^https://([a-zA-Z0-9-]+\\.)?(drive|docs)\\.google\\.com(/.*)?$'))))
         && (!('driveFolderUpdatedBy' in data) || (data.driveFolderUpdatedBy is string && data.driveFolderUpdatedBy.size() <= 50 && (data.driveFolderUpdatedBy == '' || isValidActorRole(data.driveFolderUpdatedBy))))
         && (!('driveFolderUpdatedAt' in data) || data.driveFolderUpdatedAt == null || data.driveFolderUpdatedAt is timestamp);
     }
@@ -185,66 +189,21 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // Validation Blueprint: EmbroideryFile
-    // ===============================================================
-    function isValidEmbroideryFile(data, parentSpkId) {
-      return data.keys().hasAll([
-          'spkId',
-          'fileName',
-          'fileSize',
-          'fileExt',
-          'downloadUrl',
-          'storagePath',
-          'version',
-          'uploadedBy',
-          'uploadedAt',
-          'notes'
-        ])
-        && data.keys().hasOnly([
-          'spkId',
-          'fileName',
-          'relativePath',
-          'folderName',
-          'fileSize',
-          'fileExt',
-          'contentType',
-          'downloadUrl',
-          'storagePath',
-          'version',
-          'uploadedBy',
-          'uploadedAt',
-          'notes'
-        ])
-        && data.spkId is string && data.spkId == parentSpkId && data.spkId.size() <= 128
-        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
-        && (!('relativePath' in data) || (data.relativePath is string && data.relativePath.size() >= 1 && data.relativePath.size() <= 400))
-        && (!('folderName' in data) || (data.folderName is string && data.folderName.size() >= 1 && data.folderName.size() <= 120))
-        && data.fileSize is int && data.fileSize >= 1 && data.fileSize <= 10485760
-        && data.fileExt is string && data.fileExt.size() <= 20
-        && !(data.fileExt in ['.exe', '.bat', '.cmd', '.com', '.msi', '.scr', '.js', '.mjs', '.cjs', '.sh', '.bash', '.ps1', '.vbs', '.jar', '.dll'])
-        && (!('contentType' in data) || (data.contentType is string && data.contentType.size() <= 120))
-        && data.downloadUrl is string && data.downloadUrl.size() >= 1 && data.downloadUrl.size() <= 2000
-        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 400
-        && data.version is int && data.version >= 1 && data.version <= 1000
-        && data.uploadedBy is string && data.uploadedBy == 'Desainer Bordir' && data.uploadedBy.size() <= 50
-        && data.uploadedAt is timestamp
-        && data.notes is string && data.notes.size() <= 250;
-    }
-
-    // ===============================================================
     // Collection: /workOrders/{spkId}
     // ===============================================================
     match /workOrders/{spkId} {
-      // PIN-only internal workshop access (no Firebase Auth per user specification)
-      allow get: if isValidId(spkId);
-      allow list: if request.query.limit == null || request.query.limit <= 500;
+      // Requires Firebase Auth (Anonymous Auth) + internal role PIN access
+      allow get: if isAuthenticated() && isValidId(spkId);
+      allow list: if isAuthenticated() && (request.query.limit == null || request.query.limit <= 500);
 
-      allow create: if isValidId(spkId)
+      allow create: if isAuthenticated()
+        && isValidId(spkId)
         && isValidWorkOrder(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isValidId(spkId)
+      allow update: if isAuthenticated()
+        && isValidId(spkId)
         && isValidWorkOrder(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
@@ -281,9 +240,8 @@ service cloud.firestore {
             'updatedAt'
           ])
           ||
-          // Action 4: Desainer Bordir sync file count or optional Google Drive folder link only (cannot modify production data)
+          // Action 4: Desainer Bordir may ONLY update Google Drive design link fields (cannot modify production data)
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'embroideryFileCount',
             'driveFolderUrl',
             'driveFolderUpdatedBy',
             'driveFolderUpdatedAt',
@@ -291,16 +249,17 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if isValidId(spkId);
+      allow delete: if isAuthenticated() && isValidId(spkId);
 
       // ===============================================================
       // Subcollection: /workOrders/{spkId}/logs/{logId}
       // ===============================================================
       match /logs/{logId} {
-        allow get: if isValidId(spkId) && isValidId(logId);
-        allow list: if isValidId(spkId) && (request.query.limit == null || request.query.limit <= 500);
+        allow get: if isAuthenticated() && isValidId(spkId) && isValidId(logId);
+        allow list: if isAuthenticated() && isValidId(spkId) && (request.query.limit == null || request.query.limit <= 500);
 
-        allow create: if isValidId(spkId)
+        allow create: if isAuthenticated()
+          && isValidId(spkId)
           && isValidId(logId)
           && isValidActivityLog(incoming(), spkId)
           && incoming().createdAt == request.time
@@ -311,28 +270,7 @@ service cloud.firestore {
 
         // Append-only audit logs cannot be altered
         allow update: if false;
-        allow delete: if isValidId(spkId) && isValidId(logId);
-      }
-
-      // ===============================================================
-      // Subcollection: /workOrders/{spkId}/embroideryFiles/{fileId}
-      // ===============================================================
-      match /embroideryFiles/{fileId} {
-        allow get: if isValidId(spkId) && isValidId(fileId);
-        allow list: if isValidId(spkId) && (request.query.limit == null || request.query.limit <= 500);
-
-        allow create: if isValidId(spkId)
-          && isValidId(fileId)
-          && isValidEmbroideryFile(incoming(), spkId)
-          && incoming().uploadedAt == request.time
-          && exists(/databases/$(database)/documents/workOrders/$(spkId));
-
-        // Immutable version metadata (uploading a replacement creates a new version doc)
-        allow update: if false;
-
-        allow delete: if isValidId(spkId)
-          && isValidId(fileId)
-          && existing().uploadedBy == 'Desainer Bordir';
+        allow delete: if isAuthenticated() && isValidId(spkId) && isValidId(logId);
       }
     }
   }

@@ -1,3 +1,4 @@
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -23,7 +24,7 @@ import {
   WorkOrder,
   WorkOrderFormInput,
 } from '../types/embroidery';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType, requireAuthReady } from './firebase';
 
 const WORK_ORDERS_COLLECTION = 'workOrders';
 
@@ -327,64 +328,85 @@ export function subscribeWorkOrders(
     ? query(colRef, where('branch', '==', branchFilter), limit(500))
     : query(colRef, limit(500));
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: WorkOrder[] = snapshot.docs.map((docSnap) => {
-        const d = docSnap.data();
-        const targetQty = clampTargetQty(d.targetQty, 1);
-        const points = normalizeWorkOrderPoints(d, targetQty);
-        const computedPercent =
-          points.length > 0 ? calculateProgressPercent(points) : Number(d.progressPercent ?? 0);
+  let unsubscribeSnapshot: (() => void) | null = null;
 
-        return {
-          id: docSnap.id,
-          noSpk: String(d.noSpk ?? ''),
-          namaSpk: String(d.namaSpk ?? ''),
-          branch: d.branch as BranchName,
-          targetQty,
-          jenisBordir: String(d.jenisBordir ?? ''),
-          jarakBordir: String(d.jarakBordir ?? ''),
-          deadline: String(d.deadline ?? ''),
-          priority: d.priority === 'Urgent' ? 'Urgent' : 'Normal',
-          dstStatus: d.dstStatus === 'Ready' ? 'Ready' : 'Belum Ready',
-          kodeBenang: String(d.kodeBenang ?? ''),
-          designImage: String(d.designImage ?? ''),
-          points,
-          activePoints: Array.isArray(d.activePoints) ? (d.activePoints as string[]) : undefined,
-          progress:
-            d.progress && typeof d.progress === 'object'
-              ? (d.progress as Record<string, number>)
-              : undefined,
-          progressPercent:
-            typeof d.progressPercent === 'number' ? d.progressPercent : computedPercent,
-          status: d.status === 'completed' ? 'completed' : 'active',
-          isHold: Boolean(d.isHold),
-          holdReason: String(d.holdReason ?? ''),
-          holdReportedBy: String(d.holdReportedBy ?? ''),
-          createdBy: String(d.createdBy ?? 'Kepala Divisi'),
-          createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
-          updatedAt: d.updatedAt instanceof Timestamp ? d.updatedAt : null,
-          completedAt: d.completedAt instanceof Timestamp ? d.completedAt : null,
-          embroideryFileCount:
-            typeof d.embroideryFileCount === 'number' ? d.embroideryFileCount : 0,
-          driveFolderUrl: typeof d.driveFolderUrl === 'string' ? d.driveFolderUrl : '',
-          driveFolderUpdatedBy:
-            typeof d.driveFolderUpdatedBy === 'string' ? d.driveFolderUpdatedBy : '',
-          driveFolderUpdatedAt:
-            d.driveFolderUpdatedAt instanceof Timestamp ? d.driveFolderUpdatedAt : null,
-        };
-      });
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, WORK_ORDERS_COLLECTION);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
     }
-  );
+
+    if (!user) {
+      return;
+    }
+
+    unsubscribeSnapshot = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: WorkOrder[] = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const targetQty = clampTargetQty(d.targetQty, 1);
+          const points = normalizeWorkOrderPoints(d, targetQty);
+          const computedPercent =
+            points.length > 0 ? calculateProgressPercent(points) : Number(d.progressPercent ?? 0);
+
+          return {
+            id: docSnap.id,
+            noSpk: String(d.noSpk ?? ''),
+            namaSpk: String(d.namaSpk ?? ''),
+            branch: d.branch as BranchName,
+            targetQty,
+            jenisBordir: String(d.jenisBordir ?? ''),
+            jarakBordir: String(d.jarakBordir ?? ''),
+            deadline: String(d.deadline ?? ''),
+            priority: d.priority === 'Urgent' ? 'Urgent' : 'Normal',
+            dstStatus: d.dstStatus === 'Ready' ? 'Ready' : 'Belum Ready',
+            kodeBenang: String(d.kodeBenang ?? ''),
+            designImage: String(d.designImage ?? ''),
+            points,
+            activePoints: Array.isArray(d.activePoints) ? (d.activePoints as string[]) : undefined,
+            progress:
+              d.progress && typeof d.progress === 'object'
+                ? (d.progress as Record<string, number>)
+                : undefined,
+            progressPercent:
+              typeof d.progressPercent === 'number' ? d.progressPercent : computedPercent,
+            status: d.status === 'completed' ? 'completed' : 'active',
+            isHold: Boolean(d.isHold),
+            holdReason: String(d.holdReason ?? ''),
+            holdReportedBy: String(d.holdReportedBy ?? ''),
+            createdBy: String(d.createdBy ?? 'Kepala Divisi'),
+            createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
+            updatedAt: d.updatedAt instanceof Timestamp ? d.updatedAt : null,
+            completedAt: d.completedAt instanceof Timestamp ? d.completedAt : null,
+            embroideryFileCount:
+              typeof d.embroideryFileCount === 'number' ? d.embroideryFileCount : 0,
+            driveFolderUrl: typeof d.driveFolderUrl === 'string' ? d.driveFolderUrl : '',
+            driveFolderUpdatedBy:
+              typeof d.driveFolderUpdatedBy === 'string' ? d.driveFolderUpdatedBy : '',
+            driveFolderUpdatedAt:
+              d.driveFolderUpdatedAt instanceof Timestamp ? d.driveFolderUpdatedAt : null,
+          };
+        });
+        onData(items);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, WORK_ORDERS_COLLECTION);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    );
+  });
+
+  return () => {
+    unsubscribeAuth();
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
 }
 
 export function subscribeActivityLogs(
@@ -396,42 +418,64 @@ export function subscribeActivityLogs(
   const logsRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'logs');
   const q = query(logsRef, where('spkId', '==', spkId), limit(500));
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: ActivityLog[] = snapshot.docs
-        .map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            spkId: String(d.spkId ?? spkId),
-            actorRole: String(d.actorRole ?? ''),
-            actionType: (d.actionType ?? 'edited') as ActivityActionType,
-            message: String(d.message ?? ''),
-            createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
-          };
-        })
-        .sort((a, b) => {
-          const aMs = a.createdAt ? a.createdAt.toMillis() : Date.now();
-          const bMs = b.createdAt ? b.createdAt.toMillis() : Date.now();
-          return bMs - aMs;
-        });
-      onData(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
     }
-  );
+
+    if (!user) {
+      return;
+    }
+
+    unsubscribeSnapshot = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: ActivityLog[] = snapshot.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              spkId: String(d.spkId ?? spkId),
+              actorRole: String(d.actorRole ?? ''),
+              actionType: (d.actionType ?? 'edited') as ActivityActionType,
+              message: String(d.message ?? ''),
+              createdAt: d.createdAt instanceof Timestamp ? d.createdAt : null,
+            };
+          })
+          .sort((a, b) => {
+            const aMs = a.createdAt ? a.createdAt.toMillis() : Date.now();
+            const bMs = b.createdAt ? b.createdAt.toMillis() : Date.now();
+            return bMs - aMs;
+          });
+        onData(items);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        }
+      }
+    );
+  });
+
+  return () => {
+    unsubscribeAuth();
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+  };
 }
 
 export async function createWorkOrder(
   input: WorkOrderFormInput,
   actorRole: 'Kepala Divisi' | BranchName
 ): Promise<string> {
+  await requireAuthReady();
   const spkId = generateSafeId('spk');
   const logId = generateSafeId('log');
   const spkPath = `${WORK_ORDERS_COLLECTION}/${spkId}`;
@@ -502,6 +546,7 @@ export async function updateWorkOrder(
   input: WorkOrderFormInput,
   actorRole: 'Kepala Divisi' | BranchName
 ): Promise<void> {
+  await requireAuthReady();
   const spkPath = `${WORK_ORDERS_COLLECTION}/${existingOrder.id}`;
   const targetQty = clampTargetQty(input.targetQty, 1);
 
@@ -616,6 +661,7 @@ export async function updatePointProgress(
   pointTargetQty: number;
   nextCount: number;
 }> {
+  await requireAuthReady();
   const spkPath = `${WORK_ORDERS_COLLECTION}/${order.id}`;
   const targetTask = order.points.find((pt) => pt.id === pointId);
   if (!targetTask) {
@@ -726,6 +772,7 @@ export async function reportWorkOrderHold(
   reason: string,
   actorRole: 'Kepala Divisi' | BranchName
 ): Promise<void> {
+  await requireAuthReady();
   const spkPath = `${WORK_ORDERS_COLLECTION}/${order.id}`;
   const cleanReason = clampString(reason, VALIDATION_LIMITS.holdReasonMax);
   if (!cleanReason) {
@@ -762,6 +809,7 @@ export async function resolveWorkOrderHold(
   order: WorkOrder,
   actorRole: 'Kepala Divisi' | BranchName
 ): Promise<void> {
+  await requireAuthReady();
   const spkPath = `${WORK_ORDERS_COLLECTION}/${order.id}`;
   const previousReason = order.holdReason || 'Kendala sebelumnya';
 
@@ -813,10 +861,10 @@ export function validateGoogleDriveUrl(
       error: 'Format URL tidak valid. Pastikan diawali https://drive.google.com/...',
     };
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+  if (parsed.protocol !== 'https:') {
     return {
       valid: false,
-      error: 'URL harus menggunakan protokol https:// atau http://.',
+      error: 'URL harus diawali dengan https:// (misalnya https://drive.google.com/...).',
     };
   }
   const host = parsed.hostname.toLowerCase();
@@ -838,6 +886,7 @@ export async function updateWorkOrderDriveLink(
   rawUrl: string,
   actorRole: 'Desainer Bordir' = 'Desainer Bordir'
 ): Promise<string> {
+  await requireAuthReady();
   const spkPath = `${WORK_ORDERS_COLLECTION}/${order.id}`;
   const check = validateGoogleDriveUrl(rawUrl);
   if (!check.valid) {
@@ -884,19 +933,13 @@ export async function updateWorkOrderDriveLink(
 }
 
 export async function deleteWorkOrder(spkId: string): Promise<void> {
+  await requireAuthReady();
   const spkPath = `${WORK_ORDERS_COLLECTION}/${spkId}`;
   try {
     const logsRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'logs');
-    const filesRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'embroideryFiles');
-    const [logsSnap, filesSnap] = await Promise.all([
-      getDocs(query(logsRef, where('spkId', '==', spkId), limit(500))),
-      getDocs(query(filesRef, where('spkId', '==', spkId), limit(500))),
-    ]);
+    const logsSnap = await getDocs(query(logsRef, where('spkId', '==', spkId), limit(500)));
     const batch = writeBatch(db);
     logsSnap.forEach((docSnap) => {
-      batch.delete(docSnap.ref);
-    });
-    filesSnap.forEach((docSnap) => {
       batch.delete(docSnap.ref);
     });
     batch.delete(doc(db, WORK_ORDERS_COLLECTION, spkId));
@@ -907,6 +950,7 @@ export async function deleteWorkOrder(spkId: string): Promise<void> {
 }
 
 export async function seedSampleWorkOrders(): Promise<void> {
+  await requireAuthReady();
   const today = new Date();
   const addDays = (days: number) => {
     const d = new Date(today);

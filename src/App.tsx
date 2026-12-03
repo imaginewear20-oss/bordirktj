@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   AlertTriangle,
   Archive,
   ClipboardList,
   Database,
   Download,
+  Loader2,
   LogOut,
   Plus,
+  RotateCcw,
   Search,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import {
@@ -20,6 +24,12 @@ import {
   WorkOrderFormInput,
 } from './types/embroidery';
 import { clearRoleSession, loadRoleSession, saveRoleSession } from './lib/authPin';
+import {
+  auth,
+  ensureAnonymousAuth,
+  mapFirebaseAuthError,
+  MappedFirebaseAuthError,
+} from './lib/firebase';
 import {
   calculateRemainingPcs,
   createWorkOrder,
@@ -50,6 +60,13 @@ type TabMode = 'active' | 'completed';
 
 export default function App() {
   const navigate = useNavigate();
+  const [authStatus, setAuthStatus] = useState<'initializing' | 'authenticated' | 'error'>(
+    'initializing'
+  );
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<MappedFirebaseAuthError | null>(null);
+  const [authRetryTick, setAuthRetryTick] = useState(0);
+
   const [session, setSession] = useState<RoleSession | null>(() => loadRoleSession());
   const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -86,11 +103,66 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Subscribe to Firestore workOrders whenever session is active
+  // 1. Initialize Firebase Anonymous Auth automatically before opening any Firestore listener
+  useEffect(() => {
+    let cancelled = false;
+    let signInTriggered = false;
+
+    setAuthStatus('initializing');
+    setAuthError(null);
+
+    const unsubscribeAuth = onAuthStateChanged(
+      auth,
+      (user) => {
+        if (cancelled) return;
+        if (user) {
+          setAuthUser(user);
+          setAuthStatus('authenticated');
+          setAuthError(null);
+          return;
+        }
+
+        if (!signInTriggered) {
+          signInTriggered = true;
+          ensureAnonymousAuth()
+            .then((signedInUser) => {
+              if (cancelled) return;
+              setAuthUser(signedInUser);
+              setAuthStatus('authenticated');
+              setAuthError(null);
+            })
+            .catch((err) => {
+              if (cancelled) return;
+              setAuthUser(null);
+              setAuthStatus('error');
+              setAuthError(mapFirebaseAuthError(err));
+            });
+        }
+      },
+      (err) => {
+        if (cancelled) return;
+        setAuthUser(null);
+        setAuthStatus('error');
+        setAuthError(mapFirebaseAuthError(err));
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribeAuth();
+    };
+  }, [authRetryTick]);
+
+  // 2. Subscribe to Firestore workOrders ONLY after Firebase Auth is ready AND PIN session is active
   useEffect(() => {
     if (!session) {
       setOrders([]);
       setLoading(false);
+      return;
+    }
+
+    if (authStatus !== 'authenticated' || !authUser) {
+      setLoading(true);
       return;
     }
 
@@ -113,7 +185,7 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, [session]);
+  }, [session, authStatus, authUser]);
 
   const handleLoginSuccess = (newSession: RoleSession) => {
     saveRoleSession(newSession);
@@ -294,6 +366,63 @@ export default function App() {
       setIsSeeding(false);
     }
   };
+
+  if (authStatus === 'initializing') {
+    return (
+      <div className="min-h-dvh bg-[#FAF9F6] flex items-center justify-center p-6">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+            <Loader2 className="h-6 w-6 animate-spin" />
+          </div>
+          <h2 className="text-base font-bold text-slate-800">Menyiapkan Koneksi Firebase</h2>
+          <p className="mt-1.5 text-sm text-slate-500">
+            Menghubungkan sesi autentikasi aman sebelum membuka data SPK...
+          </p>
+        </div>
+        <OfflineIndicator />
+      </div>
+    );
+  }
+
+  if (authStatus === 'error') {
+    return (
+      <div className="min-h-dvh bg-[#FAF9F6] flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <h2 className="text-center text-lg font-bold text-slate-800">
+            {authError?.title || 'Gagal Menghubungkan Sesi Firebase'}
+          </h2>
+          <p className="mt-2 text-center text-sm text-slate-600 leading-relaxed">
+            {authError?.message ||
+              'Autentikasi anonim Firebase gagal dijalankan sehingga aplikasi belum dapat mengakses database.'}
+          </p>
+
+          {authError?.isProviderDisabled && (
+            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-left text-xs text-amber-900 space-y-1.5">
+              <p className="font-semibold">Cara mengaktifkan Anonymous Authentication:</p>
+              <ol className="list-decimal list-inside space-y-1 text-amber-800">
+                <li>Buka Firebase Console lalu pilih menu Authentication.</li>
+                <li>Buka tab Sign-in method dan pilih Anonymous.</li>
+                <li>Aktifkan tombol Enable lalu klik Save.</li>
+              </ol>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAuthRetryTick((prev) => prev + 1)}
+            className="mt-5 inline-flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="h-4 w-4" />
+            Coba Hubungkan Ulang
+          </button>
+        </div>
+        <OfflineIndicator />
+      </div>
+    );
+  }
 
   if (!session) {
     return (
