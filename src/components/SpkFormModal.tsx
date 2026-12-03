@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   ImagePlus,
   Link2,
   Loader2,
@@ -14,13 +15,19 @@ import {
   ALL_BRANCHES,
   BranchName,
   DstStatus,
+  PRESET_EMBROIDERY_POINTS,
+  PresetEmbroideryPoint,
   PriorityLevel,
   VALIDATION_LIMITS,
   WorkOrder,
   WorkOrderFormInput,
 } from '../types/embroidery';
 import { compressImageToBase64 } from '../lib/imageUtils';
-import { generatePointTaskId, normalizePointNameKey } from '../lib/workOrderService';
+import {
+  findCanonicalPresetPoint,
+  generatePointTaskId,
+  normalizePointNameKey,
+} from '../lib/workOrderService';
 import { ConfirmModal } from './ConfirmModal';
 
 interface SpkFormModalProps {
@@ -36,6 +43,7 @@ interface DraftPointItem {
   targetQty: string;
   doneQty: number;
   hasCustomTarget: boolean;
+  isPreset: boolean;
 }
 
 function getDefaultDeadline(): string {
@@ -63,7 +71,7 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
   const [designImage, setDesignImage] = useState('');
   const [imageMode, setImageMode] = useState<'upload' | 'url'>('upload');
 
-  // Dynamic embroidery point tasks state
+  // Unified embroidery point tasks state (preset chips + manual input)
   const [points, setPoints] = useState<DraftPointItem[]>([]);
   const [newPointName, setNewPointName] = useState('');
   const [newPointTarget, setNewPointTarget] = useState('');
@@ -99,13 +107,17 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
       setDesignImage(editingOrder.designImage);
       setImageMode(editingOrder.designImage.startsWith('http') ? 'url' : 'upload');
       setPoints(
-        editingOrder.points.map((pt) => ({
-          id: pt.id,
-          name: pt.name,
-          targetQty: String(pt.targetQty),
-          doneQty: pt.doneQty,
-          hasCustomTarget: pt.targetQty !== editingOrder.targetQty,
-        }))
+        editingOrder.points.map((pt) => {
+          const canonicalPreset = findCanonicalPresetPoint(pt.name);
+          return {
+            id: pt.id,
+            name: canonicalPreset ?? pt.name,
+            targetQty: String(pt.targetQty),
+            doneQty: pt.doneQty,
+            hasCustomTarget: pt.targetQty !== editingOrder.targetQty,
+            isPreset: canonicalPreset !== null,
+          };
+        })
       );
     } else {
       setNoSpk('');
@@ -140,11 +152,44 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
     }
   };
 
-  const handleAddPoint = () => {
+  const handleTogglePresetPoint = (presetName: PresetEmbroideryPoint) => {
+    setPointInputError('');
+    const presetKey = normalizePointNameKey(presetName);
+    const existingItem = points.find((pt) => normalizePointNameKey(pt.name) === presetKey);
+
+    if (existingItem) {
+      // Unselect: require confirmation if this point already has progress
+      if (existingItem.doneQty > 0) {
+        setConfirmDeletePoint(existingItem);
+        return;
+      }
+      setPoints((prev) => prev.filter((item) => item.id !== existingItem.id));
+      return;
+    }
+
+    if (points.length >= VALIDATION_LIMITS.maxPointsPerSpk) {
+      setPointInputError(`Maksimal ${VALIDATION_LIMITS.maxPointsPerSpk} titik bordir per SPK.`);
+      return;
+    }
+
+    setPoints((prev) => [
+      ...prev,
+      {
+        id: generatePointTaskId(),
+        name: presetName,
+        targetQty: String(parsedSpkQty),
+        doneQty: 0,
+        hasCustomTarget: false,
+        isPreset: true,
+      },
+    ]);
+  };
+
+  const handleAddManualPoint = () => {
     setPointInputError('');
     const trimmedName = newPointName.trim().slice(0, VALIDATION_LIMITS.pointNameMax);
     if (!trimmedName) {
-      setPointInputError('Ketik nama titik bordir terlebih dahulu (contoh: Ban Lengan, Dada Kiri).');
+      setPointInputError('Ketik nama titik bordir lainnya terlebih dahulu (contoh: Ban Lengan).');
       newPointInputRef.current?.focus();
       return;
     }
@@ -155,9 +200,9 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
     }
 
     const candidateKey = normalizePointNameKey(trimmedName);
-    const isDuplicate = points.some((pt) => normalizePointNameKey(pt.name) === candidateKey);
-    if (isDuplicate) {
-      setPointInputError(`Titik "${trimmedName}" sudah ada dalam daftar. Gunakan nama lain.`);
+    const duplicate = points.find((pt) => normalizePointNameKey(pt.name) === candidateKey);
+    if (duplicate) {
+      setPointInputError(`Titik "${duplicate.name}" sudah ada di daftar SPK ini.`);
       newPointInputRef.current?.focus();
       return;
     }
@@ -175,14 +220,17 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
       return;
     }
 
+    const canonicalPreset = findCanonicalPresetPoint(trimmedName);
+
     setPoints((prev) => [
       ...prev,
       {
         id: generatePointTaskId(),
-        name: trimmedName,
+        name: canonicalPreset ?? trimmedName,
         targetQty: String(resolvedTarget),
         doneQty: 0,
         hasCustomTarget: hasCustom && resolvedTarget !== parsedSpkQty,
+        isPreset: canonicalPreset !== null,
       },
     ]);
     setNewPointName('');
@@ -190,9 +238,11 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
     newPointInputRef.current?.focus();
   };
 
-  const handleRenamePoint = (id: string, nextName: string) => {
+  const handleRenameManualPoint = (id: string, nextName: string) => {
     setPointInputError('');
-    setPoints((prev) => prev.map((pt) => (pt.id === id ? { ...pt, name: nextName } : pt)));
+    setPoints((prev) =>
+      prev.map((pt) => (pt.id === id && !pt.isPreset ? { ...pt, name: nextName } : pt))
+    );
   };
 
   const handleChangePointTarget = (id: string, nextTarget: string) => {
@@ -272,10 +322,8 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
       return;
     }
 
-    // If user typed a point name in the add box and forgot to click "Tambah Titik", validate cleanly
     if (points.length === 0) {
-      setError('Tambahkan minimal satu titik bordir menggunakan tombol "Tambah Titik".');
-      newPointInputRef.current?.focus();
+      setError('Pilih minimal satu titik bordir tetap atau tambahkan titik bordir manual.');
       return;
     }
 
@@ -285,14 +333,17 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
 
     for (let i = 0; i < points.length; i++) {
       const pt = points[i];
-      const cleanName = pt.name.trim().slice(0, VALIDATION_LIMITS.pointNameMax);
-      if (!cleanName) {
+      const trimmed = pt.name.trim().slice(0, VALIDATION_LIMITS.pointNameMax);
+      if (!trimmed) {
         setError(`Nama titik bordir ke-${i + 1} tidak boleh kosong.`);
         return;
       }
+
+      const canonicalPreset = findCanonicalPresetPoint(trimmed);
+      const cleanName = canonicalPreset ?? trimmed;
       const key = normalizePointNameKey(cleanName);
       if (seenKeys.has(key)) {
-        setError(`Nama titik bordir "${cleanName}" duplikat. Setiap titik harus memiliki nama berbeda.`);
+        setError(`Titik bordir "${cleanName}" sudah ada. Setiap titik harus memiliki nama berbeda.`);
         return;
       }
       seenKeys.add(key);
@@ -356,7 +407,7 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
               <p className="text-xs text-slate-500 mt-0.5">
                 {editingOrder
                   ? 'Perubahan cabang, detail, atau titik bordir akan langsung sinkron ke operator.'
-                  : 'Lengkapi spesifikasi produksi dan tambahkan titik bordir sebagai task pengerjaan.'}
+                  : 'Lengkapi spesifikasi produksi lalu pilih atau tambahkan titik bordir sebagai task.'}
               </p>
             </div>
             <button
@@ -557,160 +608,219 @@ export const SpkFormModal: React.FC<SpkFormModalProps> = ({
               />
             </div>
 
-            {/* Row 6: Dynamic Manual Embroidery Points (Auto-Tasks) */}
-            <div className="rounded-2xl border border-slate-200/90 bg-[#FAF9F6] p-4 space-y-3.5">
+            {/* Row 6: Preset Chips + Manual Input + Unified Task List */}
+            <div className="rounded-2xl border border-slate-200/90 bg-[#FAF9F6] p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-slate-800">
-                    Titik Bordir (Otomatis Jadi Task) <span className="text-rose-500">*</span>
+                    Pilihan Titik Bordir <span className="text-rose-500">*</span>
                   </span>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Ketik bebas nama titik bordir (misal: Ban Lengan, Dada Kiri, Saku, Punggung).
+                    Pilih dari daftar titik tetap di bawah atau tambahkan titik lainnya secara manual.
                   </p>
                 </div>
                 <span className="inline-flex items-center rounded-xl bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-800 tabular-nums">
-                  {points.length} titik
+                  {points.length} titik dipilih
                 </span>
               </div>
 
-              {/* Add New Point Bar */}
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  ref={newPointInputRef}
-                  type="text"
-                  maxLength={VALIDATION_LIMITS.pointNameMax}
-                  value={newPointName}
-                  onChange={(e) => {
-                    setNewPointName(e.target.value);
-                    if (pointInputError) setPointInputError('');
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddPoint();
-                    }
-                  }}
-                  placeholder="Nama titik bordir (contoh: Ban Lengan)"
-                  aria-label="Nama titik bordir baru"
-                  className="flex-1 min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
-                <div className="flex items-center gap-2">
+              {/* 6A: Preset Selectable Chips */}
+              <div className="space-y-2">
+                <span className="block text-[11px] font-semibold text-slate-600">
+                  Titik Bordir Tetap (klik untuk pilih / batal)
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {PRESET_EMBROIDERY_POINTS.map((preset) => {
+                    const presetKey = normalizePointNameKey(preset);
+                    const isSelected = points.some(
+                      (pt) => normalizePointNameKey(pt.name) === presetKey
+                    );
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => handleTogglePresetPoint(preset)}
+                        className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer active:scale-[0.98] ${
+                          isSelected
+                            ? 'border-indigo-400 bg-indigo-100 text-indigo-900 shadow-2xs'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-indigo-50/50'
+                        }`}
+                      >
+                        {isSelected ? (
+                          <Check className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                        )}
+                        <span>{preset}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6B: Manual Input "Titik bordir lainnya" */}
+              <div className="space-y-1.5 pt-2 border-t border-slate-200/70">
+                <label
+                  htmlFor="manualPointInput"
+                  className="block text-[11px] font-semibold text-slate-600"
+                >
+                  Titik bordir lainnya
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
-                    type="number"
-                    min={1}
-                    max={VALIDATION_LIMITS.targetQtyMax}
-                    value={newPointTarget}
+                    id="manualPointInput"
+                    ref={newPointInputRef}
+                    type="text"
+                    maxLength={VALIDATION_LIMITS.pointNameMax}
+                    value={newPointName}
                     onChange={(e) => {
-                      setNewPointTarget(e.target.value);
+                      setNewPointName(e.target.value);
                       if (pointInputError) setPointInputError('');
                     }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        handleAddPoint();
+                        handleAddManualPoint();
                       }
                     }}
-                    placeholder={`Target (${parsedSpkQty})`}
-                    title="Target pcs khusus titik ini (kosongkan untuk ikuti target SPK)"
-                    aria-label="Target qty titik bordir baru"
-                    className="w-28 sm:w-32 min-h-[44px] rounded-xl border border-slate-200 bg-white px-3 text-sm font-mono tabular-nums text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                    placeholder="Contoh: Ban Lengan, Kerah, Pundak..."
+                    className="flex-1 min-h-[44px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
                   />
-                  <button
-                    type="button"
-                    onClick={handleAddPoint}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Tambah Titik
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={VALIDATION_LIMITS.targetQtyMax}
+                      value={newPointTarget}
+                      onChange={(e) => {
+                        setNewPointTarget(e.target.value);
+                        if (pointInputError) setPointInputError('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddManualPoint();
+                        }
+                      }}
+                      placeholder={`Target (${parsedSpkQty})`}
+                      title="Target pcs khusus titik ini (kosongkan untuk ikuti target SPK)"
+                      aria-label="Target qty titik bordir lainnya"
+                      className="w-28 sm:w-32 min-h-[44px] rounded-xl border border-slate-200 bg-white px-3 text-sm font-mono tabular-nums text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddManualPoint}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-600 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Tambah Titik
+                    </button>
+                  </div>
                 </div>
+
+                {pointInputError && (
+                  <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    <span>{pointInputError}</span>
+                  </div>
+                )}
               </div>
 
-              {pointInputError && (
-                <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                  <span>{pointInputError}</span>
-                </div>
-              )}
-
-              {/* Task Points List */}
-              {points.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-5 text-center text-xs text-slate-500">
-                  Belum ada titik bordir ditambahkan. Ketik nama titik di atas lalu klik{' '}
-                  <strong className="text-slate-700">Tambah Titik</strong>.
-                </div>
-              ) : (
-                <div className="space-y-2">
+              {/* 6C: Unified Selected Task List "Titik Bordir SPK Ini" */}
+              <div className="space-y-2 pt-2 border-t border-slate-200/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-700">
+                    Titik Bordir SPK Ini ({points.length})
+                  </span>
                   {hasDifferentPointTarget && (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={handleSyncAllTargetsToSpk}
-                        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 transition-colors cursor-pointer"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        Samakan semua target ke {parsedSpkQty} pcs
-                      </button>
-                    </div>
-                  )}
-
-                  {points.map((pt, index) => (
-                    <div
-                      key={pt.id}
-                      className="rounded-xl border border-slate-200 bg-white p-2.5 flex flex-col sm:flex-row sm:items-center gap-2"
+                    <button
+                      type="button"
+                      onClick={handleSyncAllTargetsToSpk}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 transition-colors cursor-pointer"
                     >
-                      <div className="flex items-center gap-2 flex-1 min-w-0">
-                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 font-mono text-xs font-bold text-slate-600 tabular-nums">
-                          {index + 1}
-                        </span>
-                        <input
-                          type="text"
-                          maxLength={VALIDATION_LIMITS.pointNameMax}
-                          value={pt.name}
-                          onChange={(e) => handleRenamePoint(pt.id, e.target.value)}
-                          aria-label={`Nama titik ${index + 1}`}
-                          placeholder="Nama titik bordir"
-                          className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-200 bg-[#FAF9F6] px-3 text-sm font-semibold text-slate-800 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                        />
-                      </div>
+                      <RefreshCw className="h-3 w-3" />
+                      Samakan semua target ke {parsedSpkQty} pcs
+                    </button>
+                  )}
+                </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-2 pl-9 sm:pl-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] font-medium text-slate-500">Target:</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={VALIDATION_LIMITS.targetQtyMax}
-                            value={pt.targetQty}
-                            onChange={(e) => handleChangePointTarget(pt.id, e.target.value)}
-                            aria-label={`Target qty titik ${pt.name}`}
-                            className="w-20 min-h-[40px] rounded-lg border border-slate-200 bg-[#FAF9F6] px-2.5 text-center font-mono text-xs font-semibold tabular-nums text-slate-800 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                          />
-                          <span className="text-[11px] text-slate-500">pcs</span>
+                {points.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-5 text-center text-xs text-slate-500">
+                    Belum ada titik bordir dipilih. Klik chip titik tetap di atas atau tambahkan
+                    melalui kolom <strong className="text-slate-700">Titik bordir lainnya</strong>.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {points.map((pt, index) => (
+                      <div
+                        key={pt.id}
+                        className="rounded-xl border border-slate-200 bg-white p-2.5 flex flex-col sm:flex-row sm:items-center gap-2"
+                      >
+                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 font-mono text-xs font-bold text-slate-600 tabular-nums">
+                            {index + 1}
+                          </span>
+                          {pt.isPreset ? (
+                            <div className="flex-1 min-w-0 min-h-[40px] flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/40 px-3">
+                              <span className="text-sm font-semibold text-slate-800 truncate">
+                                {pt.name}
+                              </span>
+                              <span className="shrink-0 rounded-md bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                                Tetap
+                              </span>
+                            </div>
+                          ) : (
+                            <input
+                              type="text"
+                              maxLength={VALIDATION_LIMITS.pointNameMax}
+                              value={pt.name}
+                              onChange={(e) => handleRenameManualPoint(pt.id, e.target.value)}
+                              aria-label={`Nama titik ${index + 1}`}
+                              placeholder="Nama titik bordir"
+                              className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-slate-200 bg-[#FAF9F6] px-3 text-sm font-semibold text-slate-800 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                            />
+                          )}
                         </div>
 
-                        {pt.doneQty > 0 && (
-                          <span
-                            className="inline-flex items-center rounded-lg bg-emerald-100 px-2 py-1 font-mono text-[11px] font-bold text-emerald-800 tabular-nums whitespace-nowrap"
-                            title="Progress yang sudah dikerjakan operator"
-                          >
-                            Selesai: {pt.doneQty}
-                          </span>
-                        )}
+                        <div className="flex items-center justify-between sm:justify-end gap-2 pl-9 sm:pl-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-slate-500">Target:</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={VALIDATION_LIMITS.targetQtyMax}
+                              value={pt.targetQty}
+                              onChange={(e) => handleChangePointTarget(pt.id, e.target.value)}
+                              aria-label={`Target qty titik ${pt.name}`}
+                              className="w-20 min-h-[40px] rounded-lg border border-slate-200 bg-[#FAF9F6] px-2.5 text-center font-mono text-xs font-semibold tabular-nums text-slate-800 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                            />
+                            <span className="text-[11px] text-slate-500">pcs</span>
+                          </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleRequestDeletePoint(pt)}
-                          aria-label={`Hapus titik ${pt.name}`}
-                          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                          {pt.doneQty > 0 && (
+                            <span
+                              className="inline-flex items-center rounded-lg bg-emerald-100 px-2 py-1 font-mono text-[11px] font-bold text-emerald-800 tabular-nums whitespace-nowrap"
+                              title="Progress yang sudah dikerjakan operator"
+                            >
+                              Selesai: {pt.doneQty}
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleRequestDeletePoint(pt)}
+                            aria-label={`Hapus titik ${pt.name}`}
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Row 7: Referensi Desain (Upload Base64 or URL) */}

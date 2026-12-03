@@ -8,6 +8,18 @@ export const ALL_BRANCHES: BranchName[] = [
   'Bordir Candi Abang',
 ];
 
+export const PRESET_EMBROIDERY_POINTS = [
+  'Dada Kanan',
+  'Dada Kiri',
+  'Badan Belakang',
+  'Tangan Kanan',
+  'Tangan Kiri',
+  'Saku Kanan',
+  'Saku Kiri',
+] as const;
+
+export type PresetEmbroideryPoint = (typeof PRESET_EMBROIDERY_POINTS)[number];
+
 export type EmbroideryTaskStatus = 'pending' | 'in_progress' | 'completed';
 
 export interface EmbroideryPointTask {

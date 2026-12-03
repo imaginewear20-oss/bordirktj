@@ -225,7 +225,7 @@ service cloud.firestore {
     match /workOrders/{spkId} {
       // PIN-only internal workshop access (no Firebase Auth per user specification)
       allow get: if isValidId(spkId);
-      allow list: if request.query.limit <= 500;
+      allow list: if request.query.limit == null || request.query.limit <= 500;
 
       allow create: if isValidId(spkId)
         && isValidWorkOrder(incoming())
@@ -280,7 +280,7 @@ service cloud.firestore {
       // ===============================================================
       match /logs/{logId} {
         allow get: if isValidId(spkId) && isValidId(logId);
-        allow list: if isValidId(spkId) && request.query.limit <= 500;
+        allow list: if isValidId(spkId) && (request.query.limit == null || request.query.limit <= 500);
 
         allow create: if isValidId(spkId)
           && isValidId(logId)
@@ -301,7 +301,7 @@ service cloud.firestore {
       // ===============================================================
       match /embroideryFiles/{fileId} {
         allow get: if isValidId(spkId) && isValidId(fileId);
-        allow list: if isValidId(spkId) && request.query.limit <= 100;
+        allow list: if isValidId(spkId) && (request.query.limit == null || request.query.limit <= 100);
 
         allow create: if isValidId(spkId)
           && isValidId(fileId)

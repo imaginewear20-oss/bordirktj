@@ -17,6 +17,8 @@ import {
   EmbroideryPointInput,
   EmbroideryPointTask,
   EmbroideryTaskStatus,
+  PRESET_EMBROIDERY_POINTS,
+  PresetEmbroideryPoint,
   VALIDATION_LIMITS,
   WorkOrder,
   WorkOrderFormInput,
@@ -60,6 +62,13 @@ function makeLegacyPointId(name: string, index: number): string {
 
 export function normalizePointNameKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function findCanonicalPresetPoint(name: string): PresetEmbroideryPoint | null {
+  const key = normalizePointNameKey(name);
+  if (!key) return null;
+  const matched = PRESET_EMBROIDERY_POINTS.find((pt) => normalizePointNameKey(pt) === key);
+  return matched ?? null;
 }
 
 export function computeTaskStatus(doneQty: number, targetQty: number): EmbroideryTaskStatus {
@@ -171,14 +180,16 @@ export function validateAndSanitizePointInputs(
   const sanitized: EmbroideryPointTask[] = [];
 
   for (const item of rawPoints) {
-    const name = clampString(item.name, VALIDATION_LIMITS.pointNameMax);
-    if (!name) {
+    const trimmed = clampString(item.name, VALIDATION_LIMITS.pointNameMax);
+    if (!trimmed) {
       throw new Error('Nama titik bordir tidak boleh kosong.');
     }
 
+    const canonicalPreset = findCanonicalPresetPoint(trimmed);
+    const name = canonicalPreset ?? trimmed;
     const nameKey = normalizePointNameKey(name);
     if (seenNameKeys.has(nameKey)) {
-      throw new Error(`Nama titik bordir "${name}" duplikat. Gunakan nama titik yang berbeda.`);
+      throw new Error(`Nama titik bordir "${name}" sudah ada. Gunakan nama titik yang berbeda.`);
     }
     seenNameKeys.add(nameKey);
 
