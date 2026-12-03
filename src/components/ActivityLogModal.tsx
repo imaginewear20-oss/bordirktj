@@ -8,6 +8,7 @@ import {
   FileUp,
   FileX2,
   History,
+  Link2,
   PlusCircle,
   TrendingUp,
   X,
@@ -49,6 +50,8 @@ function getActionMeta(actionType: ActivityActionType) {
       return { icon: FileUp, bg: 'bg-teal-100 text-teal-700', label: 'File Bordir Diunggah' };
     case 'file_deleted':
       return { icon: FileX2, bg: 'bg-rose-100 text-rose-700', label: 'File Bordir Dihapus' };
+    case 'drive_link_updated':
+      return { icon: Link2, bg: 'bg-sky-100 text-sky-700', label: 'Link Google Drive' };
     default:
       return { icon: FileEdit, bg: 'bg-slate-100 text-slate-700', label: 'Diperbarui' };
   }

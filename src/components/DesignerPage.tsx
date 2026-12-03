@@ -3,18 +3,24 @@ import {
   AlertTriangle,
   Archive,
   Calendar,
-  CheckCircle2,
+  Check,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
   ClipboardList,
   Clock,
   Download,
+  ExternalLink,
+  File as FileIcon,
   FileCheck2,
   FileCode2,
-  FileUp,
   Flame,
+  Folder,
+  FolderOpen,
+  FolderUp,
   History,
   Image as ImageIcon,
+  Info,
+  Link2,
   Loader2,
   LogOut,
   Palette,
@@ -29,7 +35,6 @@ import {
 } from 'lucide-react';
 import {
   ALL_BRANCHES,
-  ALLOWED_EMBROIDERY_FILE_EXTENSIONS,
   BRANCH_STYLES,
   BranchName,
   EmbroideryFile,
@@ -41,16 +46,23 @@ import {
   getDeadlineStatus,
   sortArchivedOrders,
   sortWorkOrdersByUrgency,
+  updateWorkOrderDriveLink,
+  validateGoogleDriveUrl,
 } from '../lib/workOrderService';
 import {
   deleteEmbroideryFile,
+  deleteEmbroideryFolder,
+  detectFolderPickerSupport,
+  extractFilesFromDataTransfer,
+  extractFilesFromFileList,
   formatFileSize,
+  groupFilesByFolder,
+  RawPickedFile,
   subscribeEmbroideryFiles,
-  uploadEmbroideryFile,
-  validateEmbroideryFile,
 } from '../lib/embroideryFileService';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ConfirmModal } from './ConfirmModal';
+import { FolderUploadModal } from './FolderUploadModal';
 
 interface DesignerPageProps {
   session: RoleSession;
@@ -76,6 +88,10 @@ function formatUploadedTime(file: EmbroideryFile): string {
   });
 }
 
+function hasDesignAssets(order: WorkOrder): boolean {
+  return (order.embroideryFileCount ?? 0) > 0 || Boolean(order.driveFolderUrl?.trim());
+}
+
 export const DesignerPage: React.FC<DesignerPageProps> = ({
   session,
   orders,
@@ -91,22 +107,31 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
   const [fileFilter, setFileFilter] = useState<FileFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Upload Modal state
-  const [uploadTargetOrder, setUploadTargetOrder] = useState<WorkOrder | null>(null);
-  const [uploadExistingFiles, setUploadExistingFiles] = useState<EmbroideryFile[]>([]);
+  // Folder Upload Modal state
+  const [uploadState, setUploadState] = useState<{
+    order: WorkOrder;
+    existingFiles: EmbroideryFile[];
+    initialRawFiles: RawPickedFile[] | null;
+  } | null>(null);
 
-  // Delete File Confirm Modal state
-  const [deleteTarget, setDeleteTarget] = useState<{
+  // Delete single file OR entire folder confirmation state
+  const [deleteFileTarget, setDeleteFileTarget] = useState<{
     order: WorkOrder;
     file: EmbroideryFile;
     remainingCount: number;
   } | null>(null);
-  const [isDeletingFile, setIsDeletingFile] = useState(false);
+  const [deleteFolderTarget, setDeleteFolderTarget] = useState<{
+    order: WorkOrder;
+    folderName: string;
+    folderFiles: EmbroideryFile[];
+    remainingCount: number;
+  } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const summary = useMemo(() => {
     const activeOrders = orders.filter((o) => o.status === 'active');
-    const withFiles = orders.filter((o) => (o.embroideryFileCount ?? 0) > 0).length;
-    const withoutFilesActive = activeOrders.filter((o) => (o.embroideryFileCount ?? 0) === 0).length;
+    const withFiles = orders.filter((o) => hasDesignAssets(o)).length;
+    const withoutFilesActive = activeOrders.filter((o) => !hasDesignAssets(o)).length;
     const holdCount = activeOrders.filter((o) => o.isHold).length;
     return {
       total: orders.length,
@@ -126,9 +151,9 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
       if (statusFilter === 'completed' && order.status !== 'completed') return false;
       if (statusFilter === 'hold' && !(order.status === 'active' && order.isHold)) return false;
 
-      const fileCount = order.embroideryFileCount ?? 0;
-      if (fileFilter === 'has_file' && fileCount === 0) return false;
-      if (fileFilter === 'no_file' && fileCount > 0) return false;
+      const available = hasDesignAssets(order);
+      if (fileFilter === 'has_file' && !available) return false;
+      if (fileFilter === 'no_file' && available) return false;
 
       if (q) {
         const haystack = [
@@ -153,23 +178,42 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
   }, [orders, branchFilter, statusFilter, fileFilter, searchQuery]);
 
   const handleConfirmDeleteFile = async () => {
-    if (!deleteTarget) return;
-    setIsDeletingFile(true);
+    if (!deleteFileTarget) return;
+    setIsDeleting(true);
     try {
       await deleteEmbroideryFile({
-        order: deleteTarget.order,
-        fileDoc: deleteTarget.file,
-        remainingCount: deleteTarget.remainingCount,
+        order: deleteFileTarget.order,
+        fileDoc: deleteFileTarget.file,
+        remainingCount: deleteFileTarget.remainingCount,
+      });
+      onToast('info', `File "${deleteFileTarget.file.fileName}" berhasil dihapus.`);
+      setDeleteFileTarget(null);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Gagal menghapus file desain.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleConfirmDeleteFolder = async () => {
+    if (!deleteFolderTarget) return;
+    setIsDeleting(true);
+    try {
+      await deleteEmbroideryFolder({
+        order: deleteFolderTarget.order,
+        folderName: deleteFolderTarget.folderName,
+        folderFiles: deleteFolderTarget.folderFiles,
+        remainingCount: deleteFolderTarget.remainingCount,
       });
       onToast(
         'info',
-        `File v${deleteTarget.file.version} (${deleteTarget.file.fileName}) berhasil dihapus.`
+        `Folder "${deleteFolderTarget.folderName}" (${deleteFolderTarget.folderFiles.length} file) berhasil dihapus.`
       );
-      setDeleteTarget(null);
+      setDeleteFolderTarget(null);
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Gagal menghapus file bordir.');
+      onToast('error', err instanceof Error ? err.message : 'Gagal menghapus folder desain.');
     } finally {
-      setIsDeletingFile(false);
+      setIsDeleting(false);
     }
   };
 
@@ -230,13 +274,15 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
                 <PenTool className="h-3.5 w-3.5" />
                 Desainer Bordir
               </span>
-              <span className="text-xs text-slate-500">Mode Baca SPK · Kelola File Bordir</span>
+              <span className="text-xs text-slate-500">
+                Mode Baca SPK · Upload Folder & Link Google Drive
+              </span>
             </div>
             <h1 className="mt-2 text-xl sm:text-2xl font-bold text-slate-800">
-              Manajemen File Desain & Film Bordir
+              Manajemen File & Folder Desain Bordir
             </h1>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
-              Pantau posisi SPK di seluruh cabang dan unggah file bordir (.dst, .pes, .jef, .exp, .vp3, .xxx, .zip, .pdf) hingga 10 MB.
+              Pantau posisi SPK lintas cabang, unggah satu folder desain sekaligus (termasuk subfolder), atau sematkan link folder Google Drive.
             </p>
           </div>
 
@@ -246,13 +292,13 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
               <p className="mt-0.5 text-xl font-bold text-slate-800 tabular-nums">{summary.total}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">File Tersedia</p>
+              <p className="text-xs text-slate-500">Desain Tersedia</p>
               <p className="mt-0.5 text-xl font-bold text-emerald-600 tabular-nums">
                 {summary.withFiles}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Aktif Tanpa File</p>
+              <p className="text-xs text-slate-500">Aktif Belum Ada</p>
               <p className="mt-0.5 text-xl font-bold text-amber-600 tabular-nums">
                 {summary.withoutFilesActive}
               </p>
@@ -313,7 +359,7 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari No. SPK, nama pesanan, jenis bordir..."
+                placeholder="Cari No. SPK, pesanan, titik bordir..."
                 className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-[#FAF9F6] pl-10 pr-9 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
               />
               {searchQuery && (
@@ -363,8 +409,8 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
               {(
                 [
                   { id: 'ALL', label: 'Semua File' },
-                  { id: 'no_file', label: 'Belum Ada File' },
-                  { id: 'has_file', label: 'File Tersedia' },
+                  { id: 'no_file', label: 'Belum Ada Desain' },
+                  { id: 'has_file', label: 'Desain Tersedia' },
                 ] as const
               ).map((item) => (
                 <button
@@ -384,7 +430,7 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
           </div>
         </section>
 
-        {/* SPK Read-Only List + File Management */}
+        {/* SPK Read-Only List + Folder Upload + Optional Drive Link */}
         {loading ? (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {[1, 2, 3, 4].map((n) => (
@@ -394,7 +440,7 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
               >
                 <div className="h-5 w-1/3 rounded-lg bg-slate-100" />
                 <div className="h-6 w-2/3 rounded-lg bg-slate-100" />
-                <div className="h-20 rounded-xl bg-slate-100" />
+                <div className="h-24 rounded-xl bg-slate-100" />
               </div>
             ))}
           </div>
@@ -430,15 +476,22 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
               <DesignerSpkCard
                 key={order.id}
                 order={order}
-                onOpenUpload={(o, currentFiles) => {
-                  setUploadTargetOrder(o);
-                  setUploadExistingFiles(currentFiles);
-                }}
+                onOpenFolderUpload={(o, currentFiles, rawFiles) =>
+                  setUploadState({
+                    order: o,
+                    existingFiles: currentFiles,
+                    initialRawFiles: rawFiles,
+                  })
+                }
                 onRequestDeleteFile={(o, file, remainingCount) =>
-                  setDeleteTarget({ order: o, file, remainingCount })
+                  setDeleteFileTarget({ order: o, file, remainingCount })
+                }
+                onRequestDeleteFolder={(o, folderName, folderFiles, remainingCount) =>
+                  setDeleteFolderTarget({ order: o, folderName, folderFiles, remainingCount })
                 }
                 onOpenActivityLog={onOpenActivityLog}
                 onOpenDesignPreview={onOpenDesignPreview}
+                onToast={onToast}
               />
             ))}
           </section>
@@ -449,36 +502,43 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
         BordirTrack · Workspace Desainer Bordir
       </footer>
 
-      {/* Upload File Modal */}
-      <UploadEmbroideryFileModal
-        order={uploadTargetOrder}
-        existingFiles={uploadExistingFiles}
-        onClose={() => {
-          setUploadTargetOrder(null);
-          setUploadExistingFiles([]);
-        }}
-        onSuccess={(uploaded) => {
-          onToast(
-            'success',
-            `File bordir v${uploaded.version} (${uploaded.fileName}) berhasil diunggah.`
-          );
-        }}
-        onError={(msg) => onToast('error', msg)}
+      {/* Folder Upload Modal */}
+      <FolderUploadModal
+        order={uploadState?.order ?? null}
+        existingFiles={uploadState?.existingFiles ?? []}
+        initialRawFiles={uploadState?.initialRawFiles ?? null}
+        onClose={() => setUploadState(null)}
+        onToast={onToast}
       />
 
-      {/* Delete File Confirmation Modal */}
+      {/* Delete Single File Confirmation Modal */}
       <ConfirmModal
-        isOpen={!!deleteTarget}
-        title="Hapus File Bordir?"
+        isOpen={!!deleteFileTarget}
+        title="Hapus File Desain?"
         description={
-          deleteTarget
-            ? `File "${deleteTarget.file.fileName}" (v${deleteTarget.file.version}) pada SPK ${deleteTarget.order.noSpk} akan dihapus permanen dari Storage dan riwayat versi.`
+          deleteFileTarget
+            ? `File "${deleteFileTarget.file.relativePath || deleteFileTarget.file.fileName}" (v${deleteFileTarget.file.version}) pada SPK ${deleteFileTarget.order.noSpk} akan dihapus permanen dari Storage.`
             : ''
         }
         confirmLabel="Ya, Hapus File"
-        isLoading={isDeletingFile}
+        isLoading={isDeleting}
         onConfirm={handleConfirmDeleteFile}
-        onCancel={() => setDeleteTarget(null)}
+        onCancel={() => setDeleteFileTarget(null)}
+      />
+
+      {/* Delete Entire Folder Confirmation Modal */}
+      <ConfirmModal
+        isOpen={!!deleteFolderTarget}
+        title="Hapus Seluruh Folder Desain?"
+        description={
+          deleteFolderTarget
+            ? `Folder "${deleteFolderTarget.folderName}" berisi ${deleteFolderTarget.folderFiles.length} file pada SPK ${deleteFolderTarget.order.noSpk} akan dihapus permanen dari Storage dan Firestore.`
+            : ''
+        }
+        confirmLabel="Ya, Hapus Folder"
+        isLoading={isDeleting}
+        onConfirm={handleConfirmDeleteFolder}
+        onCancel={() => setDeleteFolderTarget(null)}
       />
     </div>
   );
@@ -486,24 +546,59 @@ export const DesignerPage: React.FC<DesignerPageProps> = ({
 
 interface DesignerSpkCardProps {
   order: WorkOrder;
-  onOpenUpload: (order: WorkOrder, currentFiles: EmbroideryFile[]) => void;
+  onOpenFolderUpload: (
+    order: WorkOrder,
+    currentFiles: EmbroideryFile[],
+    initialRawFiles: RawPickedFile[] | null
+  ) => void;
   onRequestDeleteFile: (order: WorkOrder, file: EmbroideryFile, remainingCount: number) => void;
+  onRequestDeleteFolder: (
+    order: WorkOrder,
+    folderName: string,
+    folderFiles: EmbroideryFile[],
+    remainingCount: number
+  ) => void;
   onOpenActivityLog: (order: WorkOrder) => void;
   onOpenDesignPreview: (order: WorkOrder) => void;
+  onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
 const DesignerSpkCard: React.FC<DesignerSpkCardProps> = ({
   order,
-  onOpenUpload,
+  onOpenFolderUpload,
   onRequestDeleteFile,
+  onRequestDeleteFolder,
   onOpenActivityLog,
   onOpenDesignPreview,
+  onToast,
 }) => {
   const [files, setFiles] = useState<EmbroideryFile[]>([]);
   const [filesLoading, setFilesLoading] = useState(true);
   const [filesError, setFilesError] = useState('');
-  const [showHistory, setShowHistory] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [imgFailed, setImgFailed] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  // Optional Google Drive Link state
+  const [driveInput, setDriveInput] = useState(order.driveFolderUrl ?? '');
+  const [driveError, setDriveError] = useState('');
+  const [savingDrive, setSavingDrive] = useState(false);
+
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const multiInputRef = useRef<HTMLInputElement | null>(null);
+  const folderSupport = useMemo(() => detectFolderPickerSupport(), []);
+
+  useEffect(() => {
+    if (folderInputRef.current) {
+      folderInputRef.current.setAttribute('webkitdirectory', '');
+      folderInputRef.current.setAttribute('directory', '');
+    }
+  }, []);
+
+  useEffect(() => {
+    setDriveInput(order.driveFolderUrl ?? '');
+    setDriveError('');
+  }, [order.driveFolderUrl]);
 
   useEffect(() => {
     setFilesLoading(true);
@@ -522,11 +617,83 @@ const DesignerSpkCard: React.FC<DesignerSpkCardProps> = ({
     return () => unsub();
   }, [order.id]);
 
+  const folderGroups = useMemo(() => groupFilesByFolder(files), [files]);
+
   const branchStyle = BRANCH_STYLES[order.branch];
   const isCompleted = order.status === 'completed';
   const deadlineStatus = isCompleted ? 'normal' : getDeadlineStatus(order.deadline);
-  const latestFile = files[0] ?? null;
-  const olderFiles = files.slice(1);
+  const savedDriveUrl = (order.driveFolderUrl ?? '').trim();
+  const hasAnyDesign = files.length > 0 || Boolean(savedDriveUrl);
+
+  const toggleFolderExpand = (folderName: string) => {
+    setExpandedFolders((prev) => ({ ...prev, [folderName]: !prev[folderName] }));
+  };
+
+  const handleCardDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingOver(false);
+    try {
+      const raw = await extractFilesFromDataTransfer(e.dataTransfer);
+      if (raw.length === 0) {
+        onToast('error', 'Tidak ada file ditemukan dalam folder yang di-drop.');
+        return;
+      }
+      onOpenFolderUpload(order, files, raw);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Gagal membaca folder.');
+    }
+  };
+
+  const handleDirectFolderPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files;
+    if (!picked || picked.length === 0) return;
+    const raw = extractFilesFromFileList(picked);
+    e.target.value = '';
+    onOpenFolderUpload(order, files, raw);
+  };
+
+  const handleSaveDriveLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDriveError('');
+    const check = validateGoogleDriveUrl(driveInput);
+    if (!check.valid) {
+      setDriveError(check.error);
+      return;
+    }
+    setSavingDrive(true);
+    try {
+      const saved = await updateWorkOrderDriveLink(order, driveInput, 'Desainer Bordir');
+      onToast(
+        'success',
+        saved
+          ? `Link Google Drive untuk SPK ${order.noSpk} berhasil disimpan.`
+          : `Link Google Drive untuk SPK ${order.noSpk} dihapus.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan link Google Drive.';
+      setDriveError(msg);
+      onToast('error', msg);
+    } finally {
+      setSavingDrive(false);
+    }
+  };
+
+  const handleClearDriveLink = async () => {
+    setDriveError('');
+    setSavingDrive(true);
+    try {
+      await updateWorkOrderDriveLink(order, '', 'Desainer Bordir');
+      setDriveInput('');
+      onToast('info', `Link Google Drive SPK ${order.noSpk} berhasil dihapus.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus link Google Drive.';
+      setDriveError(msg);
+      onToast('error', msg);
+    } finally {
+      setSavingDrive(false);
+    }
+  };
 
   return (
     <article
@@ -611,10 +778,10 @@ const DesignerSpkCard: React.FC<DesignerSpkCardProps> = ({
             </span>
           )}
 
-          {latestFile ? (
+          {hasAnyDesign ? (
             <span className="inline-flex items-center gap-1 rounded-xl bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-800">
               <FileCheck2 className="h-3.5 w-3.5" />
-              File bordir tersedia (v{latestFile.version})
+              File bordir tersedia
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 rounded-xl bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
@@ -676,160 +843,318 @@ const DesignerSpkCard: React.FC<DesignerSpkCardProps> = ({
           )}
         </div>
 
-        {/* Embroidery Files Management Box */}
+        {/* AREA 1: FILE DESAIN BORDIR (UPLOAD FOLDER + DRAG & DROP) */}
         <div className="rounded-xl border border-slate-200/80 bg-[#FAF9F6] p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-slate-700">
-              File Bordir ({files.length})
+            <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <FolderOpen className="h-4 w-4 text-teal-600" />
+              File Desain Bordir ({files.length} file)
             </span>
-            <button
-              type="button"
-              onClick={() => onOpenUpload(order, files)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-600 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {latestFile ? 'Ganti File (Versi Baru)' : 'Unggah File Bordir'}
-            </button>
+
+            <input
+              ref={folderInputRef}
+              type="file"
+              multiple
+              onChange={handleDirectFolderPick}
+              className="hidden"
+            />
+            <input
+              ref={multiInputRef}
+              type="file"
+              multiple
+              onChange={handleDirectFolderPick}
+              className="hidden"
+            />
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  folderSupport.supported
+                    ? folderInputRef.current?.click()
+                    : onOpenFolderUpload(order, files, null)
+                }
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
+              >
+                <FolderUp className="h-3.5 w-3.5" />
+                Pilih Folder
+              </button>
+              <button
+                type="button"
+                onClick={() => multiInputRef.current?.click()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+                title="Unggah banyak file sekaligus"
+              >
+                <Upload className="h-3.5 w-3.5 text-indigo-500" />
+                Banyak File
+              </button>
+            </div>
           </div>
 
+          {!folderSupport.supported && (
+            <p className="flex items-start gap-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
+              <Info className="h-3.5 w-3.5 shrink-0 text-amber-600 mt-0.5" />
+              <span>
+                Pilih Folder disarankan lewat komputer/laptop. Di HP, gunakan tombol{' '}
+                <strong>Banyak File</strong> sebagai cadangan.
+              </span>
+            </p>
+          )}
+
+          {/* Drag-and-Drop Zone */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingOver(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingOver(false);
+            }}
+            onDrop={(e) => void handleCardDrop(e)}
+            onClick={() => onOpenFolderUpload(order, files, null)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpenFolderUpload(order, files, null);
+              }
+            }}
+            className={`rounded-xl border-2 border-dashed px-3 py-3 text-center transition-colors cursor-pointer ${
+              isDraggingOver
+                ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
+                : 'border-indigo-200/90 bg-white/80 text-slate-500 hover:border-indigo-300 hover:bg-indigo-50/40'
+            }`}
+          >
+            <p className="text-xs font-semibold text-slate-700">
+              {isDraggingOver
+                ? 'Lepas folder atau file di sini...'
+                : 'Tarik & lepas satu folder atau banyak file ke sini'}
+            </p>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Subfolder tetap terjaga · Maks 200 file & 10 MB/file
+            </p>
+          </div>
+
+          {/* Uploaded Folders Tree */}
           {filesLoading ? (
-            <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+            <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
               <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-              Memuat daftar file bordir...
+              Memuat file desain...
             </div>
           ) : filesError ? (
-            <p className="text-xs text-rose-700">Gagal memuat file bordir.</p>
-          ) : !latestFile ? (
+            <p className="text-xs text-rose-700">Gagal memuat daftar file desain.</p>
+          ) : folderGroups.length === 0 ? (
             <p className="text-xs text-slate-500">
-              Belum ada file bordir diunggah untuk SPK ini. Klik tombol di atas untuk mengunggah.
+              Belum ada folder/file desain diunggah ke Storage untuk SPK ini.
             </p>
           ) : (
-            <div className="space-y-2.5">
-              {/* Latest Version Highlight */}
-              <div className="rounded-xl border border-teal-200 bg-white p-3 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center rounded-lg bg-teal-100 px-2 py-0.5 font-mono text-[11px] font-bold text-teal-800">
-                        v{latestFile.version} · Terbaru
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-500 uppercase">
-                        {latestFile.fileExt}
-                      </span>
-                      <span className="text-[11px] text-slate-400 tabular-nums">
-                        {formatFileSize(latestFile.fileSize)}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-sm font-semibold text-slate-800 break-all">
-                      {latestFile.fileName}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500 flex items-center gap-1.5">
-                      <Clock className="h-3 w-3 shrink-0" />
-                      <span>
-                        {latestFile.uploadedBy} · {formatUploadedTime(latestFile)}
-                      </span>
-                    </p>
-                    {latestFile.notes && (
-                      <p className="mt-1 text-xs text-slate-600 italic">“{latestFile.notes}”</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <a
-                      href={latestFile.downloadUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      download={latestFile.fileName}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-                    >
-                      <Download className="h-3.5 w-3.5 text-indigo-500" />
-                      Unduh
-                    </a>
-                    {latestFile.uploadedBy === 'Desainer Bordir' && (
+            <div className="space-y-2">
+              {folderGroups.map((group) => {
+                const isExpanded = expandedFolders[group.folderName] ?? folderGroups.length === 1;
+                return (
+                  <div
+                    key={group.folderName}
+                    className="rounded-xl border border-teal-200/80 bg-white overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-teal-50/40">
                       <button
                         type="button"
-                        onClick={() => onRequestDeleteFile(order, latestFile, files.length - 1)}
-                        aria-label={`Hapus file ${latestFile.fileName}`}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                        onClick={() => toggleFolderExpand(group.folderName)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        {isExpanded ? (
+                          <ChevronDown className="h-4 w-4 shrink-0 text-teal-700" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 shrink-0 text-teal-700" />
+                        )}
+                        <Folder className="h-4 w-4 shrink-0 text-teal-600" />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-800 truncate">
+                              {group.folderName}
+                            </span>
+                            <span className="rounded-md bg-teal-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-teal-800">
+                              v{group.latestVersion}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {group.files.length} file · {formatFileSize(group.totalSize)}
+                          </p>
+                        </div>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRequestDeleteFolder(
+                            order,
+                            group.folderName,
+                            group.files,
+                            files.length - group.files.length
+                          )
+                        }
+                        title={`Hapus seluruh folder ${group.folderName}`}
+                        aria-label={`Hapus folder ${group.folderName}`}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="divide-y divide-slate-100 px-3 py-2 space-y-2">
+                        {group.subfolders.map((sub) => (
+                          <div key={sub.subfolderPath || '__root'} className="pt-1 first:pt-0 space-y-1.5">
+                            {sub.subfolderPath && (
+                              <p className="text-[11px] font-mono font-semibold text-indigo-700 flex items-center gap-1">
+                                <FolderOpen className="h-3 w-3 shrink-0" />
+                                {sub.subfolderPath}/
+                              </p>
+                            )}
+                            <div className="space-y-1">
+                              {sub.files.map((file) => (
+                                <div
+                                  key={file.id}
+                                  className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF9F6] px-2.5 py-1.5"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 text-xs">
+                                      <FileIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                      <span
+                                        className="font-semibold text-slate-700 truncate"
+                                        title={file.relativePath}
+                                      >
+                                        {file.fileName}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-slate-400">
+                                        v{file.version}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-slate-500 flex items-center gap-1.5 tabular-nums pl-5">
+                                      <span>{formatFileSize(file.fileSize)}</span>
+                                      <span>·</span>
+                                      <Clock className="h-2.5 w-2.5 shrink-0" />
+                                      <span>{formatUploadedTime(file)}</span>
+                                    </p>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <a
+                                      href={file.downloadUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      download={file.fileName}
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      <Download className="h-3 w-3 text-indigo-500" />
+                                      Unduh
+                                    </a>
+                                    {file.uploadedBy === 'Desainer Bordir' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onRequestDeleteFile(order, file, files.length - 1)
+                                        }
+                                        aria-label={`Hapus ${file.fileName}`}
+                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
-                </div>
-              </div>
-
-              {/* Older Version History Toggle */}
-              {olderFiles.length > 0 && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowHistory((prev) => !prev)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
-                  >
-                    {showHistory ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                    {showHistory
-                      ? 'Sembunyikan Riwayat Versi Sebelumnya'
-                      : `Lihat Riwayat Versi Sebelumnya (${olderFiles.length})`}
-                  </button>
-
-                  {showHistory && (
-                    <div className="mt-2 space-y-2">
-                      {olderFiles.map((file) => (
-                        <div
-                          key={file.id}
-                          className="rounded-xl border border-slate-200 bg-white/90 p-2.5 flex items-start justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                              <span className="font-mono font-bold text-slate-700">v{file.version}</span>
-                              <span>·</span>
-                              <span className="tabular-nums">{formatFileSize(file.fileSize)}</span>
-                              <span>·</span>
-                              <span>{formatUploadedTime(file)}</span>
-                            </div>
-                            <p className="mt-0.5 text-xs font-semibold text-slate-700 break-all">
-                              {file.fileName}
-                            </p>
-                            {file.notes && (
-                              <p className="mt-0.5 text-[11px] text-slate-500 italic">“{file.notes}”</p>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <a
-                              href={file.downloadUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              download={file.fileName}
-                              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                            >
-                              <Download className="h-3.5 w-3.5 text-indigo-500" />
-                              Unduh
-                            </a>
-                            {file.uploadedBy === 'Desainer Bordir' && (
-                              <button
-                                type="button"
-                                onClick={() => onRequestDeleteFile(order, file, files.length - 1)}
-                                aria-label={`Hapus versi v${file.version}`}
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
         </div>
+
+        {/* AREA 2: LINK FOLDER GOOGLE DRIVE (OPSIONAL) */}
+        <form
+          onSubmit={handleSaveDriveLink}
+          className="rounded-xl border border-slate-200/80 bg-[#FAF9F6] p-3.5 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor={`drive-link-${order.id}`}
+              className="text-xs font-bold text-slate-700 flex items-center gap-1.5"
+            >
+              <Link2 className="h-3.5 w-3.5 text-sky-600" />
+              Link Folder Google Drive (Opsional)
+            </label>
+            {savedDriveUrl && (
+              <a
+                href={savedDriveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 hover:text-sky-800"
+              >
+                Buka Folder
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id={`drive-link-${order.id}`}
+              type="url"
+              value={driveInput}
+              disabled={savingDrive}
+              onChange={(e) => {
+                setDriveInput(e.target.value);
+                if (driveError) setDriveError('');
+              }}
+              placeholder="https://drive.google.com/drive/folders/..."
+              className="flex-1 min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+            />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="submit"
+                disabled={savingDrive || driveInput.trim() === savedDriveUrl}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+              >
+                {savingDrive ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                Simpan Link
+              </button>
+              {savedDriveUrl && (
+                <button
+                  type="button"
+                  disabled={savingDrive}
+                  onClick={() => void handleClearDriveLink()}
+                  aria-label="Hapus link Google Drive"
+                  title="Hapus link Google Drive"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer disabled:opacity-45"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {driveError && (
+            <p className="text-[11px] font-medium text-rose-700">{driveError}</p>
+          )}
+
+          <p className="text-[11px] text-slate-500">
+            Pastikan folder dibagikan ke tim cabang (akses &lsquo;Siapa saja yang memiliki link&rsquo;).
+          </p>
+        </form>
       </div>
 
       {/* Footer Actions (Read-only Activity Log) */}
@@ -848,218 +1173,5 @@ const DesignerSpkCard: React.FC<DesignerSpkCardProps> = ({
         </span>
       </div>
     </article>
-  );
-};
-
-interface UploadEmbroideryFileModalProps {
-  order: WorkOrder | null;
-  existingFiles: EmbroideryFile[];
-  onClose: () => void;
-  onSuccess: (uploaded: EmbroideryFile) => void;
-  onError: (msg: string) => void;
-}
-
-const UploadEmbroideryFileModal: React.FC<UploadEmbroideryFileModalProps> = ({
-  order,
-  existingFiles,
-  onClose,
-  onSuccess,
-  onError,
-}) => {
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [notes, setNotes] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [progressPct, setProgressPct] = useState(0);
-  const [localError, setLocalError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (order) {
-      setSelectedFile(null);
-      setNotes('');
-      setUploading(false);
-      setProgressPct(0);
-      setLocalError('');
-    }
-  }, [order]);
-
-  if (!order) return null;
-
-  const nextVersion = existingFiles.reduce((max, f) => Math.max(max, f.version), 0) + 1;
-
-  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const check = validateEmbroideryFile(file);
-    if (!check.valid) {
-      setSelectedFile(null);
-      setLocalError(check.error);
-      return;
-    }
-    setLocalError('');
-    setSelectedFile(file);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedFile) {
-      setLocalError('Pilih file bordir terlebih dahulu.');
-      return;
-    }
-    setUploading(true);
-    setProgressPct(0);
-    setLocalError('');
-    try {
-      const uploaded = await uploadEmbroideryFile({
-        order,
-        file: selectedFile,
-        existingFiles,
-        notes,
-        onProgress: (pct) => setProgressPct(pct),
-      });
-      onSuccess(uploaded);
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal mengunggah file bordir.';
-      setLocalError(msg);
-      onError(msg);
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-xs sm:p-4"
-      onClick={() => !uploading && onClose()}
-    >
-      <div
-        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white border border-slate-200 p-6 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-700">
-              <FileUp className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-bold text-slate-800 truncate">
-                {existingFiles.length > 0
-                  ? `Unggah Versi Baru (v${nextVersion})`
-                  : 'Unggah File Bordir (v1)'}
-              </h3>
-              <p className="text-xs text-slate-500 truncate">
-                {order.noSpk} · {order.namaSpk}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 cursor-pointer disabled:opacity-40"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={ALLOWED_EMBROIDERY_FILE_EXTENSIONS.join(',')}
-              onChange={handleFilePicked}
-              disabled={uploading}
-              className="hidden"
-            />
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full min-h-[96px] flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-5 text-center hover:bg-indigo-50/80 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Upload className="h-6 w-6 text-indigo-500" />
-              <span className="text-sm font-semibold text-slate-800">
-                {selectedFile ? selectedFile.name : 'Pilih File Bordir dari Perangkat'}
-              </span>
-              <span className="text-xs text-slate-500">
-                {selectedFile
-                  ? `Ukuran: ${formatFileSize(selectedFile.size)} · Klik untuk ganti pilihan`
-                  : `Format: ${ALLOWED_EMBROIDERY_FILE_EXTENSIONS.join(', ')} · Maks 10 MB`}
-              </span>
-            </button>
-          </div>
-
-          <div>
-            <label htmlFor="file-notes" className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Catatan Versi (Opsional)
-            </label>
-            <input
-              id="file-notes"
-              type="text"
-              maxLength={250}
-              disabled={uploading}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Contoh: Revisi kerapatan jahitan logo dada kiri"
-              className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-[#FAF9F6] px-3.5 text-sm text-slate-800 focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
-            />
-          </div>
-
-          {uploading && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-                <span className="inline-flex items-center gap-1.5">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                  Mengunggah ke Firebase Storage...
-                </span>
-                <span className="font-mono tabular-nums">{progressPct}%</span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {localError && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
-              {localError}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2.5 pt-2 pb-safe">
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={onClose}
-              className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={uploading || !selectedFile}
-              className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {uploading ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Mengunggah...
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Unggah v{nextVersion}
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
   );
 };

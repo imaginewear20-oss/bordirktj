@@ -135,7 +135,10 @@ service cloud.firestore {
           'createdAt',
           'updatedAt',
           'completedAt',
-          'embroideryFileCount'
+          'embroideryFileCount',
+          'driveFolderUrl',
+          'driveFolderUpdatedBy',
+          'driveFolderUpdatedAt'
         ])
         && data.noSpk is string && data.noSpk.size() >= 1 && data.noSpk.size() <= 50
         && data.namaSpk is string && data.namaSpk.size() >= 1 && data.namaSpk.size() <= 120
@@ -161,7 +164,10 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
-        && (!('embroideryFileCount' in data) || (data.embroideryFileCount is int && data.embroideryFileCount >= 0 && data.embroideryFileCount <= 1000));
+        && (!('embroideryFileCount' in data) || (data.embroideryFileCount is int && data.embroideryFileCount >= 0 && data.embroideryFileCount <= 5000))
+        && (!('driveFolderUrl' in data) || (data.driveFolderUrl is string && data.driveFolderUrl.size() <= 2000 && (data.driveFolderUrl == '' || data.driveFolderUrl.matches('^https?://([a-zA-Z0-9-]+\\.)?(drive|docs)\\.google\\.com(/.*)?$'))))
+        && (!('driveFolderUpdatedBy' in data) || (data.driveFolderUpdatedBy is string && data.driveFolderUpdatedBy.size() <= 50 && (data.driveFolderUpdatedBy == '' || isValidActorRole(data.driveFolderUpdatedBy))))
+        && (!('driveFolderUpdatedAt' in data) || data.driveFolderUpdatedAt == null || data.driveFolderUpdatedAt is timestamp);
     }
 
     // ===============================================================
@@ -172,8 +178,8 @@ service cloud.firestore {
         && data.keys().hasOnly(['spkId', 'actorRole', 'actionType', 'message', 'createdAt'])
         && data.spkId is string && data.spkId == parentSpkId && data.spkId.size() <= 128
         && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 50 && isValidActorRole(data.actorRole)
-        && data.actionType is string && data.actionType.size() <= 20
-        && data.actionType in ['created', 'edited', 'transferred', 'progress', 'hold', 'resolved', 'completed', 'reopened', 'file_uploaded', 'file_deleted']
+        && data.actionType is string && data.actionType.size() <= 30
+        && data.actionType in ['created', 'edited', 'transferred', 'progress', 'hold', 'resolved', 'completed', 'reopened', 'file_uploaded', 'file_deleted', 'drive_link_updated']
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 300
         && data.createdAt is timestamp;
     }
@@ -197,8 +203,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'spkId',
           'fileName',
+          'relativePath',
+          'folderName',
           'fileSize',
           'fileExt',
+          'contentType',
           'downloadUrl',
           'storagePath',
           'version',
@@ -208,9 +217,12 @@ service cloud.firestore {
         ])
         && data.spkId is string && data.spkId == parentSpkId && data.spkId.size() <= 128
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && (!('relativePath' in data) || (data.relativePath is string && data.relativePath.size() >= 1 && data.relativePath.size() <= 400))
+        && (!('folderName' in data) || (data.folderName is string && data.folderName.size() >= 1 && data.folderName.size() <= 120))
         && data.fileSize is int && data.fileSize >= 1 && data.fileSize <= 10485760
-        && data.fileExt is string && data.fileExt.size() <= 10
-        && data.fileExt in ['.dst', '.pes', '.jef', '.exp', '.vp3', '.xxx', '.zip', '.pdf']
+        && data.fileExt is string && data.fileExt.size() <= 20
+        && !(data.fileExt in ['.exe', '.bat', '.cmd', '.com', '.msi', '.scr', '.js', '.mjs', '.cjs', '.sh', '.bash', '.ps1', '.vbs', '.jar', '.dll'])
+        && (!('contentType' in data) || (data.contentType is string && data.contentType.size() <= 120))
         && data.downloadUrl is string && data.downloadUrl.size() >= 1 && data.downloadUrl.size() <= 2000
         && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 400
         && data.version is int && data.version >= 1 && data.version <= 1000
@@ -269,8 +281,14 @@ service cloud.firestore {
             'updatedAt'
           ])
           ||
-          // Action 4: Desainer Bordir sync embroideryFileCount only (cannot modify production data)
-          incoming().diff(existing()).affectedKeys().hasOnly(['embroideryFileCount', 'updatedAt'])
+          // Action 4: Desainer Bordir sync file count or optional Google Drive folder link only (cannot modify production data)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'embroideryFileCount',
+            'driveFolderUrl',
+            'driveFolderUpdatedBy',
+            'driveFolderUpdatedAt',
+            'updatedAt'
+          ])
         );
 
       allow delete: if isValidId(spkId);
@@ -301,7 +319,7 @@ service cloud.firestore {
       // ===============================================================
       match /embroideryFiles/{fileId} {
         allow get: if isValidId(spkId) && isValidId(fileId);
-        allow list: if isValidId(spkId) && (request.query.limit == null || request.query.limit <= 100);
+        allow list: if isValidId(spkId) && (request.query.limit == null || request.query.limit <= 500);
 
         allow create: if isValidId(spkId)
           && isValidId(fileId)

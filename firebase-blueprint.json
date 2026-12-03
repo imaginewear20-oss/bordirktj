@@ -126,6 +126,21 @@
         "embroideryFileCount": {
           "type": "number",
           "description": "Jumlah file bordir yang diunggah Desainer untuk SPK ini (opsional)"
+        },
+        "driveFolderUrl": {
+          "type": "string",
+          "description": "Link folder Google Drive opsional yang dikelola Desainer Bordir (drive.google.com atau docs.google.com)",
+          "maxLength": 2000
+        },
+        "driveFolderUpdatedBy": {
+          "type": "string",
+          "description": "Role yang terakhir memperbarui link folder Google Drive",
+          "maxLength": 50
+        },
+        "driveFolderUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat link folder Google Drive terakhir diperbarui"
         }
       },
       "required": [
@@ -170,8 +185,8 @@
         "actionType": {
           "type": "string",
           "description": "Kategori aksi log",
-          "enum": ["created", "edited", "transferred", "progress", "hold", "resolved", "completed", "reopened", "file_uploaded", "file_deleted"],
-          "maxLength": 20
+          "enum": ["created", "edited", "transferred", "progress", "hold", "resolved", "completed", "reopened", "file_uploaded", "file_deleted", "drive_link_updated"],
+          "maxLength": 30
         },
         "message": {
           "type": "string",
@@ -189,7 +204,7 @@
     },
     "EmbroideryFile": {
       "title": "EmbroideryFile",
-      "description": "Metadata file desain/mesin bordir berversi yang diunggah Desainer ke Firebase Storage.",
+      "description": "Metadata file desain/mesin bordir berversi (termasuk struktur folder & subfolder) yang diunggah Desainer ke Firebase Storage.",
       "type": "object",
       "properties": {
         "spkId": {
@@ -204,15 +219,31 @@
           "minLength": 1,
           "maxLength": 200
         },
+        "relativePath": {
+          "type": "string",
+          "description": "Path relatif file beserta subfolder di dalam folder unggahan (contoh: ModelA/dada-kiri.dst)",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Nama folder utama unggahan desain",
+          "minLength": 1,
+          "maxLength": 120
+        },
         "fileSize": {
           "type": "number",
           "description": "Ukuran file dalam byte (maks 10 MB)"
         },
         "fileExt": {
           "type": "string",
-          "description": "Ekstensi file bordir",
-          "enum": [".dst", ".pes", ".jef", ".exp", ".vp3", ".xxx", ".zip", ".pdf"],
-          "maxLength": 10
+          "description": "Ekstensi file (file eksekusi/skrip berbahaya seperti .exe, .bat, .js, .sh diblokir)",
+          "maxLength": 20
+        },
+        "contentType": {
+          "type": "string",
+          "description": "MIME type file yang diunggah",
+          "maxLength": 120
         },
         "downloadUrl": {
           "type": "string",
@@ -221,12 +252,12 @@
         },
         "storagePath": {
           "type": "string",
-          "description": "Path objek di Firebase Storage",
+          "description": "Path objek di Firebase Storage (designs/{spkId}/{namaFolder}/{pathRelatif})",
           "maxLength": 400
         },
         "version": {
           "type": "number",
-          "description": "Nomor versi file (1, 2, 3, ...)"
+          "description": "Nomor versi folder/file (1, 2, 3, ...)"
         },
         "uploadedBy": {
           "type": "string",

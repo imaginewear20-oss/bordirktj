@@ -1,16 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Download,
   Edit3,
+  ExternalLink,
+  File as FileIcon,
+  FileArchive,
   FileCheck2,
   FileCode2,
   Flame,
+  Folder,
+  FolderOpen,
   History,
   Image as ImageIcon,
+  Loader2,
   Palette,
   Ruler,
   Scissors,
@@ -30,7 +38,13 @@ import {
   formatIndonesianDate,
   getDeadlineStatus,
 } from '../lib/workOrderService';
-import { formatFileSize, subscribeEmbroideryFiles } from '../lib/embroideryFileService';
+import {
+  downloadSpkFilesAsZip,
+  formatFileSize,
+  groupFilesByFolder,
+  subscribeEmbroideryFiles,
+  ZipProgressState,
+} from '../lib/embroideryFileService';
 
 interface SpkCardProps {
   order: WorkOrder;
@@ -60,6 +74,9 @@ export const SpkCard: React.FC<SpkCardProps> = ({
   const [draftCounts, setDraftCounts] = useState<Record<string, string>>({});
   const [resolvingHold, setResolvingHold] = useState(false);
   const [embroideryFiles, setEmbroideryFiles] = useState<EmbroideryFile[]>([]);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [zipProgress, setZipProgress] = useState<ZipProgressState | null>(null);
+  const [zipError, setZipError] = useState('');
 
   useEffect(() => {
     const unsub = subscribeEmbroideryFiles(
@@ -70,12 +87,47 @@ export const SpkCard: React.FC<SpkCardProps> = ({
     return () => unsub();
   }, [order.id]);
 
+  const folderGroups = useMemo(() => groupFilesByFolder(embroideryFiles), [embroideryFiles]);
+
   const branchStyle = BRANCH_STYLES[order.branch];
   const deadlineStatus = order.status === 'completed' ? 'normal' : getDeadlineStatus(order.deadline);
   const remainingPcs = calculateRemainingPcs(order);
   const isCompleted = order.status === 'completed';
-  const hasEmbroideryFiles = embroideryFiles.length > 0 || (order.embroideryFileCount ?? 0) > 0;
+  const driveUrl = (order.driveFolderUrl ?? '').trim();
+  const hasEmbroideryFiles =
+    embroideryFiles.length > 0 || (order.embroideryFileCount ?? 0) > 0 || Boolean(driveUrl);
   const completedTasksCount = order.points.filter((pt) => pt.status === 'completed').length;
+
+  const toggleFolder = (name: string) => {
+    setExpandedFolders((prev) => ({ ...prev, [name]: !prev[name] }));
+  };
+
+  const handleDownloadAllZip = async () => {
+    if (embroideryFiles.length === 0 || zipProgress) return;
+    setZipError('');
+    setZipProgress({
+      phase: 'downloading',
+      current: 0,
+      total: embroideryFiles.length,
+      percent: 0,
+    });
+    try {
+      const result = await downloadSpkFilesAsZip({
+        order,
+        files: embroideryFiles,
+        onProgress: (st) => setZipProgress(st),
+      });
+      if (result.failedFiles.length > 0) {
+        setZipError(
+          `ZIP dibuat (${result.includedCount} file), namun ${result.failedFiles.length} file gagal diunduh.`
+        );
+      }
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'Gagal membuat file ZIP.');
+    } finally {
+      setZipProgress(null);
+    }
+  };
 
   const handleCommitPoint = async (task: EmbroideryPointTask, nextVal: number) => {
     const clamped = Math.max(0, Math.min(task.targetQty, Math.round(nextVal)));
@@ -277,54 +329,158 @@ export const SpkCard: React.FC<SpkCardProps> = ({
           )}
         </div>
 
-        {/* Embroidery Files Download List (Operator & Kepala Divisi) */}
-        {embroideryFiles.length > 0 && (
-          <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-teal-900">
-                File Bordir Siap Unduh ({embroideryFiles.length})
+        {/* Design Files & Google Drive Folder Section (Operator & Kepala Divisi) */}
+        {(embroideryFiles.length > 0 || driveUrl) ? (
+          <div className="rounded-xl border border-teal-200/80 bg-teal-50/50 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
+                <FolderOpen className="h-4 w-4 text-teal-700" />
+                File Desain Bordir
+                {embroideryFiles.length > 0 && ` (${embroideryFiles.length} file)`}
               </span>
-              <span className="text-[11px] font-medium text-teal-700">
-                Terbaru: v{embroideryFiles[0].version}
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {embroideryFiles.map((file, idx) => (
-                <div
-                  key={file.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-white border border-teal-100 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <span
-                        className={`font-mono font-bold ${
-                          idx === 0 ? 'text-teal-700' : 'text-slate-500'
-                        }`}
-                      >
-                        v{file.version}
-                      </span>
-                      <span className="font-semibold text-slate-800 truncate" title={file.fileName}>
-                        {file.fileName}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 tabular-nums">
-                      {formatFileSize(file.fileSize)}
-                      {idx === 0 ? ' · Versi terbaru' : ''}
-                    </p>
-                  </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {driveUrl && (
                   <a
-                    href={file.downloadUrl}
+                    href={driveUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    download={file.fileName}
-                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600 transition-colors whitespace-nowrap"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 transition-colors whitespace-nowrap"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    Unduh
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Buka Folder Desain
                   </a>
-                </div>
-              ))}
+                )}
+
+                {embroideryFiles.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={!!zipProgress}
+                    onClick={() => void handleDownloadAllZip()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-600 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {zipProgress ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        {zipProgress.phase === 'downloading'
+                          ? `Ambil ${zipProgress.current}/${zipProgress.total}...`
+                          : `ZIP ${zipProgress.percent}%...`}
+                      </>
+                    ) : (
+                      <>
+                        <FileArchive className="h-3.5 w-3.5" />
+                        Unduh Semua (ZIP)
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {zipProgress && (
+              <div className="space-y-1">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-teal-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-150"
+                    style={{ width: `${zipProgress.percent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {zipError && (
+              <p className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {zipError}
+              </p>
+            )}
+
+            {folderGroups.length > 0 && (
+              <div className="space-y-2">
+                {folderGroups.map((group) => {
+                  const isExpanded = expandedFolders[group.folderName] ?? false;
+                  return (
+                    <div
+                      key={group.folderName}
+                      className="rounded-xl bg-white border border-teal-100 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleFolder(group.folderName)}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-teal-50/30 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-teal-700" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-teal-700" />
+                          )}
+                          <Folder className="h-4 w-4 shrink-0 text-teal-600" />
+                          <span className="text-xs font-bold text-slate-800 truncate">
+                            {group.folderName}
+                          </span>
+                          <span className="rounded-md bg-teal-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-teal-800">
+                            v{group.latestVersion}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                          {group.files.length} file · {formatFileSize(group.totalSize)}
+                        </span>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="border-t border-teal-100/80 px-3 py-2 space-y-2">
+                          {group.subfolders.map((sub) => (
+                            <div key={sub.subfolderPath || '__root'} className="space-y-1">
+                              {sub.subfolderPath && (
+                                <p className="text-[11px] font-mono font-semibold text-indigo-700 flex items-center gap-1">
+                                  <FolderOpen className="h-3 w-3 shrink-0" />
+                                  {sub.subfolderPath}/
+                                </p>
+                              )}
+                              {sub.files.map((file) => (
+                                <div
+                                  key={file.id}
+                                  className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF9F6] px-2.5 py-1.5"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 text-xs">
+                                      <FileIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                      <span
+                                        className="font-semibold text-slate-800 truncate"
+                                        title={file.relativePath}
+                                      >
+                                        {file.fileName}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-slate-500 tabular-nums pl-5">
+                                      {formatFileSize(file.fileSize)} · v{file.version}
+                                    </p>
+                                  </div>
+                                  <a
+                                    href={file.downloadUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    download={file.fileName}
+                                    className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg bg-indigo-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-600 transition-colors whitespace-nowrap"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                    Unduh
+                                  </a>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-200/70 bg-[#FAF9F6] px-3 py-2 text-xs text-slate-500">
+            Folder desain belum tersedia
           </div>
         )}
 

@@ -368,6 +368,11 @@ export function subscribeWorkOrders(
           completedAt: d.completedAt instanceof Timestamp ? d.completedAt : null,
           embroideryFileCount:
             typeof d.embroideryFileCount === 'number' ? d.embroideryFileCount : 0,
+          driveFolderUrl: typeof d.driveFolderUrl === 'string' ? d.driveFolderUrl : '',
+          driveFolderUpdatedBy:
+            typeof d.driveFolderUpdatedBy === 'string' ? d.driveFolderUpdatedBy : '',
+          driveFolderUpdatedAt:
+            d.driveFolderUpdatedAt instanceof Timestamp ? d.driveFolderUpdatedAt : null,
         };
       });
       onData(items);
@@ -789,6 +794,95 @@ export async function resolveWorkOrderHold(
   }
 }
 
+export function validateGoogleDriveUrl(
+  rawUrl: string
+): { valid: true; normalizedUrl: string } | { valid: false; error: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: true, normalizedUrl: '' };
+  }
+  if (trimmed.length > VALIDATION_LIMITS.driveFolderUrlMax) {
+    return { valid: false, error: 'URL terlalu panjang (maksimal 2000 karakter).' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      error: 'Format URL tidak valid. Pastikan diawali https://drive.google.com/...',
+    };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      valid: false,
+      error: 'URL harus menggunakan protokol https:// atau http://.',
+    };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isGoogleDrive =
+    host === 'drive.google.com' ||
+    host === 'docs.google.com' ||
+    host.endsWith('.drive.google.com');
+  if (!isGoogleDrive) {
+    return {
+      valid: false,
+      error: 'Link harus berasal dari drive.google.com atau docs.google.com.',
+    };
+  }
+  return { valid: true, normalizedUrl: parsed.toString() };
+}
+
+export async function updateWorkOrderDriveLink(
+  order: WorkOrder,
+  rawUrl: string,
+  actorRole: 'Desainer Bordir' = 'Desainer Bordir'
+): Promise<string> {
+  const spkPath = `${WORK_ORDERS_COLLECTION}/${order.id}`;
+  const check = validateGoogleDriveUrl(rawUrl);
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+
+  const nextUrl = check.normalizedUrl;
+  const prevUrl = (order.driveFolderUrl ?? '').trim();
+  if (nextUrl === prevUrl) {
+    return nextUrl;
+  }
+
+  const batch = writeBatch(db);
+  const spkRef = doc(db, WORK_ORDERS_COLLECTION, order.id);
+  const logRef = doc(db, WORK_ORDERS_COLLECTION, order.id, 'logs', generateSafeId('log_drv'));
+
+  batch.update(spkRef, {
+    driveFolderUrl: nextUrl,
+    driveFolderUpdatedBy: nextUrl ? actorRole : '',
+    driveFolderUpdatedAt: nextUrl ? serverTimestamp() : null,
+    updatedAt: serverTimestamp(),
+  });
+
+  const actionMessage = !nextUrl
+    ? `Link folder Google Drive untuk SPK ${order.noSpk} dihapus.`
+    : prevUrl
+      ? `Link folder Google Drive untuk SPK ${order.noSpk} diperbarui.`
+      : `Link folder Google Drive untuk SPK ${order.noSpk} ditambahkan.`;
+
+  batch.set(logRef, {
+    spkId: order.id,
+    actorRole,
+    actionType: 'drive_link_updated',
+    message: clampString(actionMessage, VALIDATION_LIMITS.messageMax),
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return nextUrl;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, spkPath);
+  }
+}
+
 export async function deleteWorkOrder(spkId: string): Promise<void> {
   const spkPath = `${WORK_ORDERS_COLLECTION}/${spkId}`;
   try {
@@ -796,7 +890,7 @@ export async function deleteWorkOrder(spkId: string): Promise<void> {
     const filesRef = collection(db, WORK_ORDERS_COLLECTION, spkId, 'embroideryFiles');
     const [logsSnap, filesSnap] = await Promise.all([
       getDocs(query(logsRef, where('spkId', '==', spkId), limit(500))),
-      getDocs(query(filesRef, where('spkId', '==', spkId), limit(100))),
+      getDocs(query(filesRef, where('spkId', '==', spkId), limit(500))),
     ]);
     const batch = writeBatch(db);
     logsSnap.forEach((docSnap) => {

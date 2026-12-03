@@ -64,14 +64,18 @@ export type ActivityActionType =
   | 'completed'
   | 'reopened'
   | 'file_uploaded'
-  | 'file_deleted';
+  | 'file_deleted'
+  | 'drive_link_updated';
 
 export interface EmbroideryFile {
   id: string;
   spkId: string;
   fileName: string;
+  relativePath: string;
+  folderName: string;
   fileSize: number;
   fileExt: string;
+  contentType: string;
   downloadUrl: string;
   storagePath: string;
   version: number;
@@ -80,18 +84,34 @@ export interface EmbroideryFile {
   notes: string;
 }
 
-export const ALLOWED_EMBROIDERY_FILE_EXTENSIONS = [
-  '.dst',
-  '.pes',
-  '.jef',
-  '.exp',
-  '.vp3',
-  '.xxx',
-  '.zip',
-  '.pdf',
+export const DANGEROUS_FILE_EXTENSIONS = [
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.msi',
+  '.scr',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.sh',
+  '.bash',
+  '.ps1',
+  '.vbs',
+  '.jar',
+  '.dll',
 ] as const;
 
-export const MAX_EMBROIDERY_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const IGNORED_SYSTEM_FILE_NAMES = [
+  '.ds_store',
+  'thumbs.db',
+  'desktop.ini',
+  'icon\r',
+] as const;
+
+export const MAX_EMBROIDERY_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per file
+export const MAX_FILES_PER_FOLDER_UPLOAD = 200; // Max 200 files per batch
+export const FOLDER_UPLOAD_CONCURRENCY = 3; // 3 concurrent uploads
 
 export interface WorkOrder {
   id: string;
@@ -120,6 +140,10 @@ export interface WorkOrder {
   updatedAt: Timestamp | null;
   completedAt?: Timestamp | null;
   embroideryFileCount?: number;
+  /** Optional Google Drive folder link managed by Desainer Bordir */
+  driveFolderUrl?: string;
+  driveFolderUpdatedBy?: string;
+  driveFolderUpdatedAt?: Timestamp | null;
 }
 
 export interface WorkOrderFormInput {
@@ -221,6 +245,7 @@ export const VALIDATION_LIMITS = {
   messageMax: 300,
   pointNameMax: 80,
   maxPointsPerSpk: 30,
+  driveFolderUrlMax: 2000,
   targetQtyMin: 1,
   targetQtyMax: 1000000,
   deadlinePattern: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,

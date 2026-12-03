@@ -7,20 +7,40 @@ service firebase.storage {
       allow read, write: if false;
     }
 
-    // Folder khusus file bordir per SPK
-    // Hanya file mesin bordir / dokumen yang diizinkan, maksimal 10 MB
-    match /embroidery-files/{spkId}/{fileName} {
-      allow read: if true;
+    // Folder utama file desain bordir per SPK:
+    // designs/{spkId}/{namaFolder}/{pathRelatif}
+    // Catatan: Aplikasi memakai sistem PIN internal tanpa Firebase Auth.
+    // Jika nanti mengaktifkan Firebase Auth, tambahkan pengecekan request.auth != null
+    // dan custom claim role == 'desainer' pada aturan create/delete di bawah ini.
+    match /designs/{spkId}/{allPaths=**} {
+      // Operator cabang, Kepala Divisi, dan Desainer dapat membaca/mengunduh file
+      allow read: if spkId.matches('^[a-zA-Z0-9_\\-]+$');
 
+      // Hanya unggahan bermetadata Desainer Bordir, maks 10 MB per file,
+      // serta menolak file berbahaya & file sistem
       allow create: if spkId.matches('^[a-zA-Z0-9_\\-]+$')
         && request.resource != null
         && request.resource.size > 0
         && request.resource.size <= 10 * 1024 * 1024
-        && fileName.matches('(?i).*\\.(dst|pes|jef|exp|vp3|xxx|zip|pdf)$');
+        && request.resource.metadata != null
+        && request.resource.metadata.uploadedBy == 'Desainer Bordir'
+        && !allPaths.matches('(?i).*\\.(exe|bat|cmd|com|msi|scr|js|mjs|cjs|sh|bash|ps1|vbs|jar|dll)$')
+        && !allPaths.matches('(?i)(^|.*/)(\\.ds_store|thumbs\\.db|desktop\\.ini)$');
 
-      // Versi baru dibuat sebagai file baru, tidak menimpa file lama
+      // File tidak boleh ditimpa diam-diam; versi baru memakai folder/path baru
       allow update: if false;
 
+      // Penghapusan hanya untuk objek yang diunggah Desainer Bordir
+      allow delete: if spkId.matches('^[a-zA-Z0-9_\\-]+$')
+        && resource.metadata != null
+        && resource.metadata.uploadedBy == 'Desainer Bordir';
+    }
+
+    // Kompatibilitas mundur: path lama embroidery-files/{spkId}/{fileName}
+    // Tetap bisa dibaca dan dihapus agar SPK lama tetap berfungsi normal
+    match /embroidery-files/{spkId}/{fileName} {
+      allow read: if spkId.matches('^[a-zA-Z0-9_\\-]+$');
+      allow create, update: if false;
       allow delete: if spkId.matches('^[a-zA-Z0-9_\\-]+$');
     }
   }
