@@ -1,21 +1,19 @@
 import { initializeApp } from 'firebase/app';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
-import appletFirebaseConfig from '../../firebase-applet-config.json';
 
-// Allow optional Vite env overrides for Vercel deployments while defaulting to firebase-applet-config.json
+// Default Firebase configuration for project "bordir-ktj"
+// Optional VITE_FIREBASE_* environment variables can still override these values (e.g., on Vercel)
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || appletFirebaseConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || appletFirebaseConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || appletFirebaseConfig.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || appletFirebaseConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || appletFirebaseConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || appletFirebaseConfig.appId,
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyA9-9YcCrsF8U0HST-IHUd98YDYgUi7roY',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'bordir-ktj.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'bordir-ktj',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'bordir-ktj.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '356104842102',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:356104842102:web:31f110fa73672426f76857',
 };
 
-const firestoreDatabaseId =
-  import.meta.env.VITE_FIREBASE_DATABASE_ID || appletFirebaseConfig.firestoreDatabaseId;
+const firestoreDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || '';
 
 const app = initializeApp(firebaseConfig);
 export const db = firestoreDatabaseId
