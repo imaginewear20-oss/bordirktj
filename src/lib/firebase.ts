@@ -14,10 +14,16 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID || appletFirebaseConfig.appId,
 };
 
+const rawDatabaseId = (
+  import.meta.env.VITE_FIREBASE_DATABASE_ID ||
+  appletFirebaseConfig.firestoreDatabaseId ||
+  ''
+).trim();
 const firestoreDatabaseId =
-  import.meta.env.VITE_FIREBASE_DATABASE_ID || appletFirebaseConfig.firestoreDatabaseId;
+  rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : '';
 
 export const activeFirebaseProjectId = firebaseConfig.projectId;
+export const activeFirestoreDatabaseId = firestoreDatabaseId || '(default)';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
